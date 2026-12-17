@@ -1,0 +1,543 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  Magnet,
+  Maximize2,
+  Sliders,
+  Tag,
+} from 'lucide-react';
+import {
+  LABEL_PRESETS,
+  type BaseMode,
+  type DividerStyle,
+  type EndCapMode,
+  type GeneratorConfig,
+  type InterlockSides,
+  type LabelPreset,
+  type WidthMode,
+} from '../types/config';
+import { computeDimensions } from '../geometry/dimensions';
+
+interface ControlPanelProps {
+  config: GeneratorConfig;
+  onChange: (patch: Partial<GeneratorConfig>) => void;
+}
+
+const WIDTH_OPTIONS: Array<{ value: WidthMode; label: string; sub: string }> = [
+  { value: '0.5U', label: '0.5U', sub: '20.5mm' },
+  { value: '0.75U', label: '0.75U', sub: '31.0mm' },
+  { value: '1U', label: '1U', sub: '41.5mm' },
+  { value: '1.5U', label: '1.5U', sub: '62.5mm' },
+  { value: '2U', label: '2U', sub: '83.5mm' },
+  { value: '3U', label: '3U', sub: '125.5mm' },
+  { value: 'custom', label: 'Custom', sub: 'mm' },
+];
+
+const PITCH_PRESETS = [7, 10.5, 14, 21];
+
+export const ControlPanel: React.FC<ControlPanelProps> = ({ config, onChange }) => {
+  const dims = computeDimensions(config);
+  const [openSections, setOpenSections] = useState({
+    size: true,
+    base: true,
+    slots: true,
+    labels: true,
+  });
+
+  const toggle = (key: keyof typeof openSections) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handlePresetLabels = (preset: LabelPreset) => {
+    if (preset === 'custom') {
+      onChange({ labelPreset: 'custom' });
+    } else {
+      onChange({
+        labelPreset: preset,
+        labels: [...LABEL_PRESETS[preset]],
+      });
+    }
+  };
+
+  return (
+    <aside className="control-panel">
+      {/* Validation Warnings */}
+      {dims.warnings.length > 0 && (
+        <div className="warnings-box">
+          {dims.warnings.map((w, idx) => (
+            <div key={idx} className="warning-item">
+              <AlertTriangle size={14} />
+              <span>{w}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Section 1: Tray Size */}
+      <section className="panel-section">
+        <button type="button" className="section-header" onClick={() => toggle('size')}>
+          <span className="section-title">
+            <Maximize2 size={14} /> Tray Width & Dimensions
+          </span>
+          {openSections.size ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+
+        {openSections.size && (
+          <div className="section-body">
+            <label className="field-label">
+              Width (Slotfinity Fractional & Standard U)
+            </label>
+            <div className="pill-grid">
+              {WIDTH_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`pill-btn ${config.widthMode === opt.value ? 'active' : ''}`}
+                  onClick={() => onChange({ widthMode: opt.value })}
+                >
+                  <span className="pill-main">{opt.label}</span>
+                  <span className="pill-sub">{opt.sub}</span>
+                </button>
+              ))}
+            </div>
+
+            {config.widthMode === 'custom' && (
+              <div className="field-row">
+                <label>Custom Width (mm)</label>
+                <input
+                  type="number"
+                  min={15}
+                  max={250}
+                  step={0.5}
+                  value={config.customWidthMm}
+                  onChange={(e) => onChange({ customWidthMm: Number(e.target.value) })}
+                />
+              </div>
+            )}
+
+            <div className="field-row">
+              <label>Length Mode</label>
+              <div className="seg-control">
+                <button
+                  type="button"
+                  className={config.lengthMode === 'units' ? 'active' : ''}
+                  onClick={() => onChange({ lengthMode: 'units' })}
+                >
+                  Grid Units (U)
+                </button>
+                <button
+                  type="button"
+                  className={config.lengthMode === 'custom' ? 'active' : ''}
+                  onClick={() => onChange({ lengthMode: 'custom' })}
+                >
+                  Custom mm
+                </button>
+              </div>
+            </div>
+
+            {config.lengthMode === 'units' ? (
+              <div className="slider-row">
+                <div className="slider-head">
+                  <label>Tray Length</label>
+                  <span className="mono">
+                    {config.lengthUnits}U ({dims.outerLength.toFixed(1)} mm)
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={8}
+                  step={1}
+                  value={config.lengthUnits}
+                  onChange={(e) => onChange({ lengthUnits: Number(e.target.value) })}
+                />
+              </div>
+            ) : (
+              <div className="field-row">
+                <label>Custom Length (mm)</label>
+                <input
+                  type="number"
+                  min={25}
+                  max={400}
+                  step={0.5}
+                  value={config.customLengthMm}
+                  onChange={(e) => onChange({ customLengthMm: Number(e.target.value) })}
+                />
+              </div>
+            )}
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Total Height</label>
+                <span className="mono">{config.wallHeight.toFixed(1)} mm</span>
+              </div>
+              <input
+                type="range"
+                min={12}
+                max={60}
+                step={0.5}
+                value={config.wallHeight}
+                onChange={(e) => onChange({ wallHeight: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Wall Thickness</label>
+                <span className="mono">{config.wallThickness.toFixed(1)} mm</span>
+              </div>
+              <input
+                type="range"
+                min={1.6}
+                max={4.0}
+                step={0.2}
+                value={config.wallThickness}
+                onChange={(e) => onChange({ wallThickness: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Inner Bottom Corner Radius</label>
+                <span className="mono">
+                  {dims.effectiveInnerBottomRadius.toFixed(1)} mm
+                  {dims.effectiveInnerBottomRadius >= dims.innerWidth / 2 - 0.25
+                    ? ' (Full U)'
+                    : ''}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={20}
+                step={0.5}
+                value={config.innerBottomRadius}
+                onChange={(e) => onChange({ innerBottomRadius: Number(e.target.value) })}
+              />
+            </div>
+
+            <label className="field-label">U-Channel End Caps</label>
+            <div className="seg-control four-col">
+              {(
+                [
+                  ['both', 'Both'],
+                  ['front', 'Front'],
+                  ['back', 'Back'],
+                  ['none', 'None'],
+                ] as Array<[EndCapMode, string]>
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  className={config.endCaps === val ? 'active' : ''}
+                  onClick={() => onChange({ endCaps: val })}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 2: Base & Low-Profile */}
+      <section className="panel-section">
+        <button type="button" className="section-header" onClick={() => toggle('base')}>
+          <span className="section-title">
+            <Layers size={14} /> Base Profile & Interlocks
+          </span>
+          {openSections.base ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+
+        {openSections.base && (
+          <div className="section-body">
+            <label className="field-label">Bottom Type</label>
+            <div className="seg-control three-col">
+              <button
+                type="button"
+                className={config.baseMode === 'gridfinity-low-profile' ? 'active' : ''}
+                onClick={() => onChange({ baseMode: 'gridfinity-low-profile' as BaseMode })}
+                title="Bitfinity-style recessed floor inside 4.75mm Gridfinity feet"
+              >
+                GF Recessed
+              </button>
+              <button
+                type="button"
+                className={config.baseMode === 'gridfinity-standard' ? 'active' : ''}
+                onClick={() => onChange({ baseMode: 'gridfinity-standard' as BaseMode })}
+                title="Standard solid 4.75mm Gridfinity base + floor above"
+              >
+                GF Standard
+              </button>
+              <button
+                type="button"
+                className={config.baseMode === 'flat-bottom' ? 'active' : ''}
+                onClick={() => onChange({ baseMode: 'flat-bottom' as BaseMode })}
+                title="Flat bottom with adjustable thickness and edge rounding"
+              >
+                Flat Bottom
+              </button>
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>
+                  {config.baseMode === 'flat-bottom'
+                    ? 'Flat Bottom Thickness'
+                    : config.baseMode === 'gridfinity-standard'
+                      ? 'Floor Thickness Above Base'
+                      : 'Recessed Floor Thickness'}
+                </label>
+                <span className="mono">{config.floorThickness.toFixed(1)} mm</span>
+              </div>
+              <input
+                type="range"
+                min={config.baseMode === 'flat-bottom' ? 1.0 : 1.2}
+                max={
+                  config.baseMode === 'flat-bottom'
+                    ? 10.0
+                    : config.baseMode === 'gridfinity-standard'
+                      ? 6.0
+                      : 4.4
+                }
+                step={0.2}
+                value={config.floorThickness}
+                onChange={(e) => onChange({ floorThickness: Number(e.target.value) })}
+              />
+            </div>
+
+            {config.baseMode === 'flat-bottom' && (
+              <div className="slider-row">
+                <div className="slider-head">
+                  <label>Bottom Edge Rounding</label>
+                  <span className="mono">{config.bottomRounding.toFixed(1)} mm</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={3.0}
+                  step={0.2}
+                  value={config.bottomRounding}
+                  onChange={(e) => onChange({ bottomRounding: Number(e.target.value) })}
+                />
+              </div>
+            )}
+
+            {config.baseMode !== 'flat-bottom' && (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={config.enableMagnets}
+                  onChange={(e) => onChange({ enableMagnets: e.target.checked })}
+                />
+                <Magnet size={14} />
+                <span>Gridfinity Magnet Holes ({config.magnetDiameter}×{config.magnetDepth}mm)</span>
+              </label>
+            )}
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={config.enableInterlocks}
+                onChange={(e) => onChange({ enableInterlocks: e.target.checked })}
+              />
+              <span>Tray-to-Tray Dovetail Interlocks</span>
+            </label>
+
+            {config.enableInterlocks && (
+              <div className="field-row">
+                <label>Interlock Sides</label>
+                <select
+                  value={config.interlockSides}
+                  onChange={(e) => onChange({ interlockSides: e.target.value as InterlockSides })}
+                >
+                  <option value="x">Left / Right (X)</option>
+                  <option value="y">Front / Back (Y)</option>
+                  <option value="both">All 4 Sides (X & Y)</option>
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Section 3: Slots & Dividers */}
+      <section className="panel-section">
+        <button type="button" className="section-header" onClick={() => toggle('slots')}>
+          <span className="section-title">
+            <Sliders size={14} /> Slots & Modular Dividers
+          </span>
+          {openSections.slots ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+
+        {openSections.slots && (
+          <div className="section-body">
+            <label className="field-label">Slot Pitch (Slotfinity Default: 14mm)</label>
+            <div className="pill-row">
+              {PITCH_PRESETS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`pill-btn ${config.slotPitch === p ? 'active' : ''}`}
+                  onClick={() => onChange({ slotPitch: p })}
+                >
+                  {p}mm
+                </button>
+              ))}
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Custom Slot Pitch</label>
+                <span className="mono">{config.slotPitch.toFixed(1)} mm</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={42}
+                step={0.5}
+                value={config.slotPitch}
+                onChange={(e) => onChange({ slotPitch: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="field-row">
+              <label>Divider Style</label>
+              <select
+                value={config.dividerStyle}
+                onChange={(e) => onChange({ dividerStyle: e.target.value as DividerStyle })}
+              >
+                <option value="stepped-label">Stepped Angled Label</option>
+                <option value="flat">Flat Divider</option>
+                <option value="cradle-v">Cradle V-Notch</option>
+              </select>
+            </div>
+
+            {config.dividerStyle === 'stepped-label' && (
+              <>
+                <div className="slider-row">
+                  <div className="slider-head">
+                    <label>Label Tab Angle</label>
+                    <span className="mono">{config.labelAngleDeg}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={55}
+                    step={5}
+                    value={config.labelAngleDeg}
+                    onChange={(e) => onChange({ labelAngleDeg: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="slider-row">
+                  <div className="slider-head">
+                    <label>Label Tab Width</label>
+                    <span className="mono">{config.labelTabWidth.toFixed(1)} mm</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6}
+                    max={20}
+                    step={0.5}
+                    value={config.labelTabWidth}
+                    onChange={(e) => onChange({ labelTabWidth: Number(e.target.value) })}
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Divider Thickness</label>
+                <span className="mono">{config.dividerThickness.toFixed(1)} mm</span>
+              </div>
+              <input
+                type="range"
+                min={1.2}
+                max={3.2}
+                step={0.2}
+                value={config.dividerThickness}
+                onChange={(e) => onChange({ dividerThickness: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Preview Dividers in Tray</label>
+                <span className="mono">{config.previewDividerCount}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(1, dims.slotCount)}
+                step={1}
+                value={config.previewDividerCount}
+                onChange={(e) => onChange({ previewDividerCount: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 4: Batch Labels */}
+      <section className="panel-section">
+        <button type="button" className="section-header" onClick={() => toggle('labels')}>
+          <span className="section-title">
+            <Tag size={14} /> Tool Labels & Batch Plate
+          </span>
+          {openSections.labels ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button>
+
+        {openSections.labels && (
+          <div className="section-body">
+            <div className="field-row">
+              <label>Tool Set Preset</label>
+              <select
+                value={config.labelPreset}
+                onChange={(e) => handlePresetLabels(e.target.value as LabelPreset)}
+              >
+                <option value="metric-drills">Metric Drills (1.0 – 10.0)</option>
+                <option value="imperial-drills">Imperial Drills (1/16 – 1/2)</option>
+                <option value="metric-taps">Metric Taps (M2 – M12)</option>
+                <option value="end-mills">End Mills (2mm – 1/2")</option>
+                <option value="custom">Custom List</option>
+              </select>
+            </div>
+
+            <label className="field-label">Labels (comma-separated)</label>
+            <textarea
+              rows={3}
+              value={config.labels.join(', ')}
+              onChange={(e) => {
+                const parsed = e.target.value
+                  .split(/[,\n]/)
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                onChange({ labelPreset: 'custom', labels: parsed });
+              }}
+              placeholder="1.0, 1.5, 2.0, 2.5, 3.0..."
+            />
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Plate Columns</label>
+                <span className="mono">{config.plateColumns}</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={8}
+                step={1}
+                value={config.plateColumns}
+                onChange={(e) => onChange({ plateColumns: Number(e.target.value) })}
+              />
+            </div>
+          </div>
+        )}
+      </section>
+    </aside>
+  );
+};
