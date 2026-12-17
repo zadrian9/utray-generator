@@ -20,14 +20,14 @@ export interface FolderSyncResult {
   staleFallback: boolean;
 }
 
-const APP_SLUG = 'slotbit';
-const DB_NAME = 'slotbit-finity-generator-db';
+const APP_SLUG = 'utray';
+const DB_NAME = 'utray-generator-db';
 const DB_VERSION = 1;
 const STORE_PROFILES = 'profiles';
 const STORE_SETTINGS = 'settings';
-const STORAGE_MODE_KEY = 'slotbit-finity-generator:storage_mode';
-const ACTIVE_PROFILE_KEY = 'slotbit-finity-generator:active_profile';
-const CHANNEL_NAME = 'slotbit-finity-generator-sync';
+const STORAGE_MODE_KEY = 'utray-generator:storage_mode';
+const ACTIVE_PROFILE_KEY = 'utray-generator:active_profile';
+const CHANNEL_NAME = 'utray-generator-sync';
 export const SCHEMA_VERSION = 1;
 
 // TypeScript declarations for File System Access API

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
-  Cpu,
   Download,
   FolderKey,
   Layers,
@@ -435,7 +434,7 @@ export function App() {
       config.lengthMode === 'units'
         ? `${config.lengthUnits}U`
         : `${config.customLengthMm}mm`;
-    return `slotbit_${config.partMode}_${wTag}x${lTag}`;
+    return `utray_${config.partMode}_${wTag}x${lTag}`;
   };
 
   const triggerCadExport = (format: 'step' | 'stl') => {
@@ -566,7 +565,7 @@ export function App() {
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
     });
-    downloadBlob(blob, 'slotbit-finity-profiles-backup.json');
+    downloadBlob(blob, 'utray-generator-profiles-backup.json');
   };
 
   const handleImportBackup = async (file: File, strategy: 'merge' | 'replace') => {
@@ -610,13 +609,34 @@ export function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <div className="brand-icon">
-            <Cpu size={18} />
+          <div className="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="34" height="34" fill="none">
+              <rect width="64" height="64" rx="14" fill="#0b0f17" />
+              <rect
+                x="8"
+                y="10"
+                width="48"
+                height="44"
+                rx="8"
+                fill="#1e293b"
+                stroke="#38bdf8"
+                strokeWidth="3"
+              />
+              <path
+                d="M16 18v16c0 6.627 5.373 12 12 12h8c6.627 0 12-5.373 12-12V18"
+                stroke="#f59e0b"
+                strokeWidth="4"
+                strokeLinecap="round"
+              />
+              <line x1="24" y1="22" x2="24" y2="44" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" />
+              <line x1="32" y1="22" x2="32" y2="44" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" />
+              <line x1="40" y1="22" x2="40" y2="44" stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" />
+            </svg>
           </div>
           <div>
-            <h1>SlotBit-Finity Generator</h1>
+            <h1>UTray Generator</h1>
             <span className="brand-sub">
-              Bitfinity Low-Profile Floor × Slotfinity Modular Widths
+              Modular Gridfinity U-Channel Tooling Trays &amp; Dividers
             </span>
           </div>
         </div>

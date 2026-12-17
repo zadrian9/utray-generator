@@ -16,10 +16,10 @@ export default defineConfig({
       includeAssets: ['favicon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
         id: base,
-        name: 'SlotBit-Finity Generator',
-        short_name: 'SlotBit-Finity',
+        name: 'UTray Generator',
+        short_name: 'UTray',
         description:
-          'Parametric Gridfinity tooling tray & modular divider CAD generator with offline STEP, STL, and OpenSCAD export.',
+          'Parametric Gridfinity U-channel tooling tray & modular divider CAD generator with offline STEP, STL, and OpenSCAD export.',
         start_url: base,
         scope: base,
         display: 'standalone',
@@ -45,7 +45,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        cacheId: 'slotbit-finity-generator',
+        cacheId: 'utray-generator',
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,

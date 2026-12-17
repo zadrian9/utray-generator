@@ -479,7 +479,7 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
   const dims = computeDimensions(config);
 
   if (config.partMode === 'tray') {
-    return [{ name: `SlotBit_Tray_${config.widthMode}`, shape: buildTrayBrep(config, dims) }];
+    return [{ name: `UTray_Tray_${config.widthMode}`, shape: buildTrayBrep(config, dims) }];
   }
 
   if (config.partMode === 'divider') {
@@ -492,7 +492,7 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
       rot,
       rot.translate(0, 0, config.dividerThickness / 2) as Shape3D,
     );
-    return [{ name: 'SlotBit_Divider', shape: div }];
+    return [{ name: 'UTray_Divider', shape: div }];
   }
 
   if (config.partMode === 'divider-plate') {
@@ -520,7 +520,7 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
 
   // Assembly: tray + preview dividers
   const parts: NamedBrepShape[] = [
-    { name: `SlotBit_Tray_${config.widthMode}`, shape: buildTrayBrep(config, dims) },
+    { name: `UTray_Tray_${config.widthMode}`, shape: buildTrayBrep(config, dims) },
   ];
   const count = Math.min(config.previewDividerCount, dims.slotPositionsY.length);
   for (let i = 0; i < count; i++) {

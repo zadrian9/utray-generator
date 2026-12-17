@@ -15,9 +15,9 @@ export function generateOpenSCAD(config: GeneratorConfig): string {
   const labelsArray = config.labels.map((l) => `"${esc(l)}"`).join(', ');
 
   return `// ============================================================================
-// SlotBit-Finity Generator — Parametric OpenSCAD Source
-// Combines Bitfinity (low-profile recessed floor) + Slotfinity (modular widths
-// & 14mm pitch dividers with angled/stepped labels).
+// UTray Generator — Parametric OpenSCAD Source
+// Modular Gridfinity U-channel tooling trays & 14mm pitch dividers with
+// angled/stepped labels.
 // Generated for: ${config.widthMode} (${dims.outerWidth}mm) x ${dims.outerLength}mm x ${dims.outerHeight}mm
 // ============================================================================
 

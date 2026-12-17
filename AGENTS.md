@@ -1,7 +1,7 @@
-# SlotBit-Finity Generator
+# UTray Generator
 
 ## Scope & Architecture
-Browser-based parametric 3D CAD generator combining **Bitfinity** (low-profile Gridfinity recessed floor with minimal wasted vertical space) and **Slotfinity** (fractional & whole Gridfinity widths: 0.5U, 0.75U, 1U, 1.5U, 2U, 3U, or custom mm; 14mm modular divider pitch; curved U-trough interior with continuous divider grooves; configurable end caps; stepped/angled label dividers; and batch drill/tool label plates).
+Browser-based parametric 3D CAD generator for modular Gridfinity U-channel tooling trays and dividers (fractional & whole Gridfinity widths: 0.5U, 0.75U, 1U, 1.5U, 2U, 3U, or custom mm; 14mm modular divider pitch; curved U-trough interior with continuous divider grooves; configurable end caps; stepped/angled label dividers; and batch drill/tool label plates).
 - **Tech Stack**: Vite + React 19 + TypeScript, Three.js (60fps live viewport), `replicad` + `replicad-opencascadejs` (Web Worker B-Rep CAD for STEP & STL export), parametric OpenSCAD (`.scad`) generator, `vite-plugin-pwa` (Workbox offline precaching), Vitest.
 - **Key Entry Points**:
   - `src/types/config.ts`: `GeneratorConfig`, `MODULAR_LOCK_KEYS`, `SavedProfile`, presets, and label sets.
@@ -20,7 +20,7 @@ Browser-based parametric 3D CAD generator combining **Bitfinity** (low-profile G
 
 ## Key Invariants & Gotchas
 - `replicad-opencascadejs` `.wasm` must be copied to `public/` via `scripts/copy-wasm.mjs` (runs on `postinstall`/`predev`/`prebuild`) so the Web Worker's `locateFile` resolves it cleanly using `import.meta.env.BASE_URL`.
-- Workbox `cacheId` (`slotbit-finity-generator`), IndexedDB (`slotbit-finity-generator-db`), and `localStorage` keys are namespaced to avoid collisions on the shared `zadrian9.github.io` origin.
+- Workbox `cacheId` (`utray-generator`), IndexedDB (`utray-generator-db`), and `localStorage` keys are namespaced to avoid collisions on the shared `zadrian9.github.io` origin.
 - `[hidden] { display: none !important; }` in `src/index.css` ensures flex buttons (`#folderReconnectBtn`, `#lockStorageBtn`, install button) stay hidden when `[hidden]` is set.
 - Curved U-troughs preserve `>= 0.8mm` floor under continuous grooves, both base modes enforce a minimum `2.0mm` floor thickness, and enabling dovetail interlocks thickens walls inward (`effectiveWallX`) so female sockets stay inside the Gridfinity outer footprint.
 - Keep boolean cutting tools slightly oversized (`0.5mm`–`1.0mm` past open faces) in `replicadBuilder.ts` and `.delete()` temporary OCCT shapes after boolean operations to prevent WASM heap exhaustion across consecutive exports.

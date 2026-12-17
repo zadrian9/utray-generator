@@ -91,7 +91,7 @@ export const StorageModal: React.FC<StorageModalProps> = ({
                     {folderSupported
                       ? storageMode === 'folder' && folderName
                         ? `Linked: ${folderName}`
-                        : 'Save .slotbit.json files directly to disk (Chrome/Edge)'
+                        : 'Save .utray.json files directly to disk (Chrome/Edge)'
                       : 'Unsupported in this browser — using Browser Cache'}
                   </span>
                 </div>
