@@ -13,7 +13,6 @@ function esc(str: string): string {
 export function generateOpenSCAD(config: GeneratorConfig): string {
   const dims = computeDimensions(config);
   const labelsArray = config.labels.map((l) => `"${esc(l)}"`).join(', ');
-  const isGridfinity = config.baseMode !== 'flat-bottom';
 
   return `// ============================================================================
 // SlotBit-Finity Generator — Parametric OpenSCAD Source
@@ -31,29 +30,21 @@ outer_width = ${dims.outerWidth};
 outer_length = ${dims.outerLength};
 wall_height = ${dims.outerHeight};
 wall_thickness = ${config.wallThickness};
-effective_wall_x = ${dims.effectiveWallX};
 floor_thickness = ${Math.max(2.0, config.floorThickness)};
 outer_corner_radius = ${dims.outerCornerRadius};
 upper_corner_radius = ${dims.effectiveOuterCornerRadius};
 end_caps = "${config.endCaps}"; // [both, front, back, none]
-has_front_cap = ${dims.hasFrontCap ? 'true' : 'false'};
-has_back_cap = ${dims.hasBackCap ? 'true' : 'false'};
 
 /* [Base & Gridfinity] */
 base_mode = "${config.baseMode}"; // [gridfinity-standard, flat-bottom]
 grid_unit = 42.0;
 grid_clearance = ${config.gridClearance};
-foot_height = ${isGridfinity ? 4.75 : 0};
+foot_height = (base_mode == "gridfinity-standard") ? 4.75 : 0;
 bottom_rounding = ${dims.effectiveBottomRounding};
-floor_z = ${dims.floorZ};
-trough_bottom_z = ${dims.troughBottomZ};
 inner_bottom_radius = ${dims.effectiveInnerBottomRadius};
-bottom_slot_depth = ${dims.bottomSlotDepth};
-slot_bottom_z = ${dims.slotBottomZ};
-divider_bottom_radius = ${dims.dividerBottomRadius};
 enable_magnets = ${config.enableMagnets ? 'true' : 'false'};
 magnet_hole_shape = "${config.magnetHoleShape}"; // [circle, star]
-magnet_diameter = ${config.magnetDiameter};
+magnet_diameter = ${dims.effectiveMagnetDiameter};
 magnet_depth = ${dims.effectiveMagnetDepth || config.magnetDepth};
 
 /* [Tray-to-Tray Interlocks] */
@@ -63,6 +54,7 @@ interlock_tolerance = ${config.interlockTolerance};
 dovetail_depth = ${DOVETAIL_DEPTH};
 dovetail_neck_w = ${DOVETAIL_NECK_W};
 dovetail_head_w = ${DOVETAIL_HEAD_W};
+dovetail_wall_allowance = dovetail_depth + 0.8;
 
 /* [Slots & Dividers] */
 slot_pitch = ${config.slotPitch};
@@ -82,16 +74,45 @@ plate_spacing = ${config.plateSpacing};
 
 $fn = 32;
 
-// Derived values
-inner_width = ${dims.innerWidth};
-inner_length = ${dims.innerLength};
+// Derived values (live parametric expressions for Customizer compatibility)
+has_front_cap = (end_caps == "both" || end_caps == "front");
+has_back_cap = (end_caps == "both" || end_caps == "back");
+has_x_interlock_req = enable_interlocks && (interlock_sides == "x" || interlock_sides == "both");
+has_y_interlock_req = enable_interlocks && (interlock_sides == "y" || interlock_sides == "both");
+effective_wall_x = wall_thickness + (has_x_interlock_req ? dovetail_wall_allowance : 0);
+effective_wall_y = wall_thickness + (has_y_interlock_req ? dovetail_wall_allowance : 0);
+inner_width = max(6, outer_width - 2 * effective_wall_x);
+inner_length = max(10, outer_length - 2 * effective_wall_y);
 inner_radius = max(0.5, upper_corner_radius - effective_wall_x);
-dovetail_positions_y = [${dims.dovetailPositionsY.join(', ')}];
+
+floor_z = (base_mode == "gridfinity-standard") ? (foot_height + max(2.0, floor_thickness)) : max(2.0, floor_thickness);
+trough_bottom_z = floor_z;
+bottom_slot_depth = (inner_bottom_radius > 0.2) ? min(slot_depth, max(0.4, max(2.0, floor_thickness) - 0.8)) : 0;
+slot_bottom_z = (inner_bottom_radius > 0.2) ? (trough_bottom_z - bottom_slot_depth) : floor_z;
+
+dovetail_tab_z = foot_height + 1.0;
+dovetail_tab_h = max(0, wall_height - dovetail_tab_z - 0.6);
+dovetail_enabled = enable_interlocks && (dovetail_tab_h >= 4.0);
+has_x_interlock = has_x_interlock_req && dovetail_enabled;
+has_y_front_interlock = has_y_interlock_req && has_front_cap && dovetail_enabled;
+has_y_back_interlock = has_y_interlock_req && has_back_cap && dovetail_enabled;
+dovetail_positions_y = (outer_length >= 70) ? [-outer_length * 0.25, outer_length * 0.25] : [0];
+
 slot_width = divider_thickness + 2 * slot_clearance;
 divider_width = inner_width + 2 * slot_depth - 2 * slot_clearance;
 divider_height = max(4, (wall_height - slot_bottom_z) + divider_height_offset);
+divider_bottom_radius = (inner_bottom_radius > 0.2) ? max(0, inner_bottom_radius + slot_depth - slot_clearance) : 0;
+label_tab_offset_x = min(1.5, max(0, (divider_width - min(label_tab_width, divider_width * 0.6)) / 2));
 
-slot_positions_y = [${dims.slotPositionsY.join(', ')}];
+cavity_y_start = -outer_length / 2 + (has_front_cap ? effective_wall_y : 0);
+cavity_y_end = outer_length / 2 - (has_back_cap ? effective_wall_y : 0);
+span_start = cavity_y_start + (has_front_cap ? 5 : 3);
+span_end = cavity_y_end - (has_back_cap ? 5 : 3);
+usable_span_y = max(0, span_end - span_start);
+slot_count = (usable_span_y >= slot_width) ? (floor(usable_span_y / max(4, slot_pitch)) + 1) : 0;
+slot_positions_y = (slot_count > 0)
+  ? [for (i = [0 : slot_count - 1]) ((span_start + span_end) / 2 - ((slot_count - 1) * max(4, slot_pitch)) / 2 + i * max(4, slot_pitch))]
+  : [];
 foot_cells = [
 ${dims.footCells
   .map(
@@ -209,24 +230,24 @@ module slotbit_tray() {
         }
       }
 
-      // Male dovetail interlock tabs (+X and/or +Y)
-      if (enable_interlocks) {
-        if (interlock_sides == "x" || interlock_sides == "both") {
+      // Male dovetail interlock tabs (+X and/or +Y on closed back)
+      if (dovetail_enabled) {
+        if (has_x_interlock) {
           for (sy = dovetail_positions_y) {
-            translate([outer_width / 2, sy, foot_height + 1.0])
+            translate([outer_width / 2, sy, dovetail_tab_z + 0.2])
               rotate([0, 0, -90])
-                dovetail_profile(max(6, wall_height - foot_height - 3.0), dovetail_depth, dovetail_neck_w, dovetail_head_w, 0);
+                dovetail_profile(max(3.5, dovetail_tab_h - 0.2), dovetail_depth, dovetail_neck_w, dovetail_head_w, 0);
           }
         }
-        if (interlock_sides == "y" || interlock_sides == "both") {
-          translate([0, outer_length / 2, foot_height + 1.0])
-            dovetail_profile(max(6, wall_height - foot_height - 3.0), dovetail_depth, dovetail_neck_w, dovetail_head_w, 0);
+        if (has_y_back_interlock) {
+          translate([0, outer_length / 2, dovetail_tab_z + 0.2])
+            dovetail_profile(max(3.5, dovetail_tab_h - 0.2), dovetail_depth, dovetail_neck_w, dovetail_head_w, 0);
         }
       }
     }
 
-    cut_y_start = has_front_cap ? -inner_length / 2 : -outer_length / 2 - 1.0;
-    cut_y_end = has_back_cap ? inner_length / 2 : outer_length / 2 + 1.0;
+    cut_y_start = has_front_cap ? cavity_y_start : -outer_length / 2 - 1.0;
+    cut_y_end = has_back_cap ? cavity_y_end : outer_length / 2 + 1.0;
     cut_y_len = cut_y_end - cut_y_start;
     cut_y_mid = (cut_y_start + cut_y_end) / 2;
 
@@ -277,18 +298,20 @@ module slotbit_tray() {
       }
     }
 
-    // Female dovetail interlock sockets (-X and/or -Y)
-    if (enable_interlocks) {
-      if (interlock_sides == "x" || interlock_sides == "both") {
+    // Female dovetail interlock sockets (-X and/or -Y on closed front), open at top for slide-in
+    if (dovetail_enabled) {
+      socket_z = dovetail_tab_z - interlock_tolerance;
+      socket_h = max(4, wall_height - socket_z + 1.0);
+      if (has_x_interlock) {
         for (sy = dovetail_positions_y) {
-          translate([-outer_width / 2, sy, foot_height + 1.0 - interlock_tolerance])
+          translate([-outer_width / 2, sy, socket_z])
             rotate([0, 0, -90])
-              dovetail_profile(max(6, wall_height - foot_height - 3.0) + interlock_tolerance * 2, dovetail_depth, dovetail_neck_w, dovetail_head_w, interlock_tolerance);
+              dovetail_profile(socket_h, dovetail_depth, dovetail_neck_w, dovetail_head_w, interlock_tolerance);
         }
       }
-      if (interlock_sides == "y" || interlock_sides == "both") {
-        translate([0, -outer_length / 2, foot_height + 1.0 - interlock_tolerance])
-          dovetail_profile(max(6, wall_height - foot_height - 3.0) + interlock_tolerance * 2, dovetail_depth, dovetail_neck_w, dovetail_head_w, interlock_tolerance);
+      if (has_y_front_interlock) {
+        translate([0, -outer_length / 2, socket_z])
+          dovetail_profile(socket_h, dovetail_depth, dovetail_neck_w, dovetail_head_w, interlock_tolerance);
       }
     }
   }
@@ -315,7 +338,7 @@ module slotbit_divider(label_text = "") {
 
       // Stepped angled label tab at top-left
       if (divider_style == "stepped-label") {
-        translate([-divider_width / 2 + tab_w / 2 + 1.5, 0, divider_height])
+        translate([-divider_width / 2 + tab_w / 2 + label_tab_offset_x, 0, divider_height])
           rotate([label_angle_deg, 0, 0])
             translate([0, 0, tab_h / 2 - 0.5])
               cube([tab_w, divider_thickness, tab_h + 1.0], center = true);
@@ -338,7 +361,7 @@ module slotbit_divider(label_text = "") {
 
     // Engraved label text on stepped tab
     if (divider_style == "stepped-label" && len(label_text) > 0) {
-      translate([-divider_width / 2 + tab_w / 2 + 1.5, 0, divider_height])
+      translate([-divider_width / 2 + tab_w / 2 + label_tab_offset_x, 0, divider_height])
         rotate([label_angle_deg, 0, 0])
           translate([0, -divider_thickness / 2 + 0.35, tab_h * 0.52])
             rotate([90, 0, 0])
@@ -349,7 +372,7 @@ module slotbit_divider(label_text = "") {
 }
 
 // ============================================================================
-// Batch Divider Plate Module (flat on build plate for printing)
+// Batch Divider Plate Module (flat on build plate, label tab pointing +Z up)
 // ============================================================================
 module slotbit_divider_plate(lbls = labels) {
   cols = max(1, plate_columns);
@@ -359,7 +382,7 @@ module slotbit_divider_plate(lbls = labels) {
     col = i % cols;
     row = floor(i / cols);
     translate([col * step_x, -row * step_y, divider_thickness / 2])
-      rotate([90, 0, 0])
+      rotate([-90, 0, 0])
         slotbit_divider(lbls[i]);
   }
 }
@@ -371,7 +394,7 @@ if (part_mode == "tray") {
   slotbit_tray();
 } else if (part_mode == "divider") {
   translate([0, 0, divider_thickness / 2])
-    rotate([90, 0, 0])
+    rotate([-90, 0, 0])
       slotbit_divider(len(labels) > 0 ? labels[0] : "3.5");
 } else if (part_mode == "divider-plate") {
   slotbit_divider_plate(labels);

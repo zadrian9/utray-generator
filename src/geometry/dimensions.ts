@@ -31,6 +31,12 @@ export interface ComputedDimensions {
   effectiveOuterCornerRadius: number;
   effectiveWallX: number;
   dovetailPositionsY: number[];
+  dovetailEnabled: boolean;
+  hasXInterlock: boolean;
+  hasYFrontInterlock: boolean;
+  hasYBackInterlock: boolean;
+  dovetailTabZ: number;
+  dovetailTabH: number;
 
   // End caps & cavity span
   hasFrontCap: boolean;
@@ -59,11 +65,13 @@ export interface ComputedDimensions {
   dividerWidth: number;
   dividerHeight: number;
   dividerBottomRadius: number;
+  labelTabOffsetX: number;
 
   // Foot tiling & magnets
   footCells: FootCell[];
   magnetPositions: Array<{ x: number; y: number }>;
   effectiveMagnetDepth: number;
+  effectiveMagnetDiameter: number;
 
   // Warnings
   warnings: string[];
@@ -280,6 +288,31 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
   const recessedFloorClearanceSaved = 0;
 
   const effectiveToolDepth = Math.max(2, outerHeight - floorZ);
+  if (outerHeight - floorZ < 5.0) {
+    warnings.push(
+      'Usable channel depth is very shallow (<5mm); increase Total Height or reduce Floor Thickness.',
+    );
+  }
+
+  // Dovetail height & open-end guards
+  const dovetailTabZ = Number((footHeight + 1.0).toFixed(3));
+  const dovetailTabH = Number(
+    Math.max(0, outerHeight - dovetailTabZ - 0.6).toFixed(3),
+  );
+  const dovetailEnabled = config.enableInterlocks && dovetailTabH >= 4.0;
+  if (config.enableInterlocks && dovetailTabH < 4.0) {
+    warnings.push(
+      'Tray height is too low for dovetail interlocks (need ≥4mm above base); interlocks suppressed.',
+    );
+  }
+  if (hasYInterlock && (!hasFrontCap || !hasBackCap)) {
+    warnings.push(
+      'Y-axis dovetail interlocks require closed end caps and are omitted on open ends.',
+    );
+  }
+  const activeXInterlock = hasXInterlock && dovetailEnabled;
+  const activeYFrontInterlock = hasYInterlock && hasFrontCap && dovetailEnabled;
+  const activeYBackInterlock = hasYInterlock && hasBackCap && dovetailEnabled;
 
   const slotWidth = config.dividerThickness + config.slotClearance * 2;
   const pitch = Math.max(4, config.slotPitch);
@@ -317,6 +350,10 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
           ).toFixed(3),
         )
       : 0;
+  const clampedTabW = Math.min(config.labelTabWidth, dividerWidth * 0.6);
+  const labelTabOffsetX = Number(
+    Math.min(1.5, Math.max(0, (dividerWidth - clampedTabW) / 2)).toFixed(3),
+  );
 
   // Foot cells & magnet pockets
   const footCells = computeFootCells(
@@ -325,6 +362,32 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
     outerLength,
     outerCornerRadius,
   );
+
+  const minEdgeRadius =
+    footCells.length > 0
+      ? Math.min(
+          ...footCells.map((c) => {
+            const dx = c.width < 28 ? 0 : c.width >= 30 ? 13 : Math.max(4, c.width / 2 - 5.5);
+            const dy = c.length >= 30 ? 13 : Math.max(4, c.length / 2 - 5.5);
+            const rx = c.width / 2 - GRIDFINITY_FOOT_INSET - dx;
+            const ry = c.length / 2 - GRIDFINITY_FOOT_INSET - dy;
+            return Math.min(rx, ry);
+          }),
+        )
+      : 7.0;
+  const starAllowance = config.magnetHoleShape === 'star' ? 0.9 : 0;
+  const maxSafeMagDia = Math.max(
+    3.0,
+    Math.min(12.0, (minEdgeRadius - 0.8) * 2 - starAllowance),
+  );
+  const effectiveMagnetDiameter = Number(
+    Math.min(config.magnetDiameter, maxSafeMagDia).toFixed(2),
+  );
+  if (config.enableMagnets && isGridfinity && config.magnetDiameter > maxSafeMagDia + 0.05) {
+    warnings.push(
+      `Magnet diameter clamped to ${effectiveMagnetDiameter.toFixed(1)}mm to stay safely inside foot bevel.`,
+    );
+  }
 
   const magnetPositions: Array<{ x: number; y: number }> = [];
   let effectiveMagnetDepth = 0;
@@ -378,6 +441,12 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
     effectiveOuterCornerRadius: Number(effectiveOuterCornerRadius.toFixed(3)),
     effectiveWallX,
     dovetailPositionsY,
+    dovetailEnabled,
+    hasXInterlock: activeXInterlock,
+    hasYFrontInterlock: activeYFrontInterlock,
+    hasYBackInterlock: activeYBackInterlock,
+    dovetailTabZ,
+    dovetailTabH,
     hasFrontCap,
     hasBackCap,
     cavityYStart,
@@ -400,9 +469,11 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
     dividerWidth,
     dividerHeight,
     dividerBottomRadius,
+    labelTabOffsetX,
     footCells,
     magnetPositions,
     effectiveMagnetDepth,
+    effectiveMagnetDiameter,
     warnings,
   };
 }

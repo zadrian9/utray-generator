@@ -337,12 +337,7 @@ export function buildTrayPreviewGroup(
   const bodyCornerR = useChannelMode
     ? dims.effectiveOuterCornerRadius
     : dims.outerCornerRadius;
-  const hasXInterlock =
-    config.enableInterlocks &&
-    (config.interlockSides === 'x' || config.interlockSides === 'both');
-  const hasYInterlock =
-    config.enableInterlocks &&
-    (config.interlockSides === 'y' || config.interlockSides === 'both');
+  const hasXInterlock = dims.hasXInterlock;
   const leftSkinThickness = DOVETAIL_DEPTH + 0.4;
   const leftChannelOuterX = hasXInterlock
     ? -dims.outerWidth / 2 + leftSkinThickness
@@ -557,12 +552,12 @@ export function buildTrayPreviewGroup(
     if (config.enableMagnets && dims.magnetPositions.length > 0) {
       let magGeo: THREE.BufferGeometry;
       if (config.magnetHoleShape === 'star') {
-        const starShape = createStar2DShape(config.magnetDiameter, 6);
+        const starShape = createStar2DShape(dims.effectiveMagnetDiameter, 6);
         magGeo = extrudeXYToThreeUp(starShape, 0.45, -0.05);
       } else {
         magGeo = new THREE.CylinderGeometry(
-          config.magnetDiameter / 2,
-          config.magnetDiameter / 2,
+          dims.effectiveMagnetDiameter / 2,
+          dims.effectiveMagnetDiameter / 2,
           0.45,
           20,
         );
@@ -576,9 +571,9 @@ export function buildTrayPreviewGroup(
     }
   }
 
-  // 3. Optional dovetail interlocks (real trapezoidal male tabs + matching female sockets)
+  // 3. Optional dovetail interlocks (real trapezoidal male tabs + matching open-top female sockets)
   if (hasXInterlock && useChannelMode) {
-    // Build -X outer wall skin with female dovetail socket cutouts
+    // Build -X outer wall skin with open-top female dovetail socket cutouts
     const skinX0 = -dims.outerWidth / 2;
     const skinX1 = skinX0 + leftSkinThickness;
     const skinY0 = dims.cavityYStart;
@@ -601,9 +596,13 @@ export function buildTrayPreviewGroup(
     skinShape.lineTo(skinX1, skinY0);
     skinShape.closePath();
 
-    const skinH = Math.max(1, dims.outerHeight - dims.slotBottomZ);
+    const skinZStart = Math.max(
+      isGridfinity ? GRIDFINITY_FOOT_HEIGHT : 0,
+      Math.min(dims.slotBottomZ, dims.dovetailTabZ - tol),
+    );
+    const skinH = Math.max(1, dims.outerHeight - skinZStart);
     const skinMesh = new THREE.Mesh(
-      extrudeXYToThreeUp(skinShape, skinH, dims.slotBottomZ),
+      extrudeXYToThreeUp(skinShape, skinH, skinZStart),
       trayMat,
     );
     skinMesh.castShadow = true;
@@ -611,9 +610,9 @@ export function buildTrayPreviewGroup(
     group.add(skinMesh);
   }
 
-  if (config.enableInterlocks) {
-    const tabH = Math.max(6, dims.outerHeight - dims.footHeight - 3.0);
-    const tabZ = dims.footHeight + 1.0;
+  if (dims.dovetailEnabled) {
+    const tabH = Math.max(3.5, dims.dovetailTabH - 0.2);
+    const tabZ = dims.dovetailTabZ + 0.2;
 
     if (hasXInterlock) {
       const maleShape = createDovetail2DShape(
@@ -632,7 +631,7 @@ export function buildTrayPreviewGroup(
       }
     }
 
-    if (hasYInterlock) {
+    if (dims.hasYBackInterlock) {
       const maleShape = createDovetail2DShape(
         DOVETAIL_DEPTH,
         DOVETAIL_NECK_W,
@@ -644,6 +643,21 @@ export function buildTrayPreviewGroup(
       tab.position.set(0, 0, -dims.outerLength / 2);
       tab.castShadow = true;
       group.add(tab);
+    }
+
+    if (dims.hasYFrontInterlock) {
+      const femaleShape = createDovetail2DShape(
+        DOVETAIL_DEPTH,
+        DOVETAIL_NECK_W,
+        DOVETAIL_HEAD_W,
+        config.interlockTolerance,
+      );
+      const socketZ = dims.dovetailTabZ - config.interlockTolerance;
+      const socketH = Math.max(4, dims.outerHeight - socketZ);
+      const femaleGeo = extrudeXYToThreeUp(femaleShape, socketH, socketZ);
+      const socketIndicator = new THREE.Mesh(femaleGeo, accentMat);
+      socketIndicator.position.set(0, 0, dims.outerLength / 2 + 0.02);
+      group.add(socketIndicator);
     }
   }
 
@@ -734,7 +748,7 @@ export function buildDividerPreviewGroup(
     const tabW = Math.min(config.labelTabWidth, w * 0.6);
     const tabH = Math.min(6.5, h * 0.4);
     const tabGroup = new THREE.Group();
-    tabGroup.position.set(-w / 2 + tabW / 2 + 1.5, h, 0);
+    tabGroup.position.set(-w / 2 + tabW / 2 + dims.labelTabOffsetX, h, 0);
     tabGroup.rotation.x = THREE.MathUtils.degToRad(-config.labelAngleDeg);
 
     const tabGeo = new THREE.BoxGeometry(tabW, tabH, Math.max(0.4, t - 0.04));

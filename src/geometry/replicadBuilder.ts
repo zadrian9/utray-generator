@@ -20,6 +20,25 @@ import {
   type FootCell,
 } from './dimensions';
 
+function replaceShape(prev: Shape3D, next: Shape3D): Shape3D {
+  if (next !== prev) {
+    try {
+      prev.delete();
+    } catch {
+      // ignore already-freed OCCT handle
+    }
+  }
+  return next;
+}
+
+function deleteSketch(s: Sketch): void {
+  try {
+    (s as unknown as { delete?: () => void }).delete?.();
+  } catch {
+    // ignore
+  }
+}
+
 function buildFootCellBrep(cell: FootCell): Shape3D {
   const wBot = Math.max(2, cell.width - 2 * GRIDFINITY_FOOT_INSET);
   const lBot = Math.max(2, cell.length - 2 * GRIDFINITY_FOOT_INSET);
@@ -44,7 +63,11 @@ function buildFootCellBrep(cell: FootCell): Shape3D {
   ) as Sketch;
 
   const foot = s0.loftWith([s1, s2, s3], { ruled: true });
-  return foot.translate(cell.cx, cell.cy, 0) as Shape3D;
+  deleteSketch(s0);
+  deleteSketch(s1);
+  deleteSketch(s2);
+  deleteSketch(s3);
+  return replaceShape(foot, foot.translate(cell.cx, cell.cy, 0) as Shape3D);
 }
 
 function makeDovetailSolid(
@@ -76,10 +99,11 @@ function makeUTroughCutter(
   const safeR = Math.max(0.2, Math.min(r, w / 2 - 0.05));
   const totalH = Math.max(safeR * 2 + 0.5, zTop - zBottom + safeR + 2.0);
   const centerZ = zBottom + totalH / 2;
-  return drawRoundedRectangle(w, totalH, safeR)
+  const raw = drawRoundedRectangle(w, totalH, safeR)
     .translate(0, centerZ)
     .sketchOnPlane('XZ', -yLength / 2)
     .extrude(yLength) as Shape3D;
+  return raw;
 }
 
 function makeStarMagnetCutter(
@@ -128,7 +152,7 @@ export function buildTrayBrep(
     // Fuse each Gridfinity foot cell (keeps standard 3.75mm Gridfinity foot radius)
     for (const cell of dims.footCells) {
       const foot = buildFootCellBrep(cell);
-      body = body.fuse(foot);
+      body = replaceShape(body, body.fuse(foot));
       foot.delete();
     }
   } else {
@@ -146,6 +170,8 @@ export function buildTrayBrep(
         upperCornerR,
       ).sketchOnPlane('XY', rBot + 0.05) as Sketch;
       const bevel = s0.loftWith(s1, { ruled: true });
+      deleteSketch(s0);
+      deleteSketch(s1);
 
       const upper = drawRoundedRectangle(
         dims.outerWidth,
@@ -154,7 +180,7 @@ export function buildTrayBrep(
       )
         .sketchOnPlane('XY', rBot)
         .extrude(Math.max(1, dims.outerHeight - rBot)) as Shape3D;
-      body = upper.fuse(bevel);
+      body = replaceShape(upper, upper.fuse(bevel));
       bevel.delete();
     } else {
       body = drawRoundedRectangle(
@@ -168,34 +194,44 @@ export function buildTrayBrep(
   }
 
   // Optional male dovetail interlock tabs (+X / +Y)
-  if (config.enableInterlocks) {
-    const tabH = Math.max(6, dims.outerHeight - dims.footHeight - 3.0);
-    const tabZ = dims.footHeight + 1.0;
+  if (dims.dovetailEnabled) {
+    const tabH = Math.max(3.5, dims.dovetailTabH - 0.2);
+    const tabZ = dims.dovetailTabZ + 0.2;
 
-    if (config.interlockSides === 'x' || config.interlockSides === 'both') {
+    if (dims.hasXInterlock) {
       for (const sy of dims.dovetailPositionsY) {
-        const tab = makeDovetailSolid(
+        const rawTab = makeDovetailSolid(
           tabH,
           DOVETAIL_DEPTH,
           DOVETAIL_NECK_W,
           DOVETAIL_HEAD_W,
           0,
-        )
-          .rotate(-90, [0, 0, 0], [0, 0, 1])
-          .translate(dims.outerWidth / 2, sy, tabZ) as Shape3D;
-        body = body.fuse(tab);
+        );
+        const rotTab = replaceShape(
+          rawTab,
+          rawTab.rotate(-90, [0, 0, 0], [0, 0, 1]) as Shape3D,
+        );
+        const tab = replaceShape(
+          rotTab,
+          rotTab.translate(dims.outerWidth / 2, sy, tabZ) as Shape3D,
+        );
+        body = replaceShape(body, body.fuse(tab));
         tab.delete();
       }
     }
-    if (config.interlockSides === 'y' || config.interlockSides === 'both') {
-      const tab = makeDovetailSolid(
+    if (dims.hasYBackInterlock) {
+      const rawTab = makeDovetailSolid(
         tabH,
         DOVETAIL_DEPTH,
         DOVETAIL_NECK_W,
         DOVETAIL_HEAD_W,
         0,
-      ).translate(0, dims.outerLength / 2, tabZ) as Shape3D;
-      body = body.fuse(tab);
+      );
+      const tab = replaceShape(
+        rawTab,
+        rawTab.translate(0, dims.outerLength / 2, tabZ) as Shape3D,
+      );
+      body = replaceShape(body, body.fuse(tab));
       tab.delete();
     }
   }
@@ -208,14 +244,18 @@ export function buildTrayBrep(
 
   if (useUTrough) {
     // Cut curved U-trough interior cavity
-    const troughCut = makeUTroughCutter(
+    const rawTrough = makeUTroughCutter(
       dims.innerWidth,
       dims.troughBottomZ,
       dims.outerHeight + 1.0,
       dims.effectiveInnerBottomRadius,
       cutYLen,
-    ).translate(0, cutYMid, 0) as Shape3D;
-    body = body.cut(troughCut);
+    );
+    const troughCut = replaceShape(
+      rawTrough,
+      rawTrough.translate(0, cutYMid, 0) as Shape3D,
+    );
+    body = replaceShape(body, body.cut(troughCut));
     troughCut.delete();
 
     // Cut continuous curved U-grooves for dividers
@@ -225,14 +265,18 @@ export function buildTrayBrep(
         (y) => y - halfSw > dims.cavityYStart + 0.3 && y + halfSw < dims.cavityYEnd - 0.3,
       );
       for (const sy of slots) {
-        const grooveCut = makeUTroughCutter(
+        const rawGroove = makeUTroughCutter(
           dims.innerWidth + 2 * dims.effectiveSlotDepth,
           dims.troughBottomZ - dims.bottomSlotDepth,
           dims.outerHeight + 1.0,
           dims.effectiveInnerBottomRadius + dims.effectiveSlotDepth,
           dims.slotWidth,
-        ).translate(0, sy, 0) as Shape3D;
-        body = body.cut(grooveCut);
+        );
+        const grooveCut = replaceShape(
+          rawGroove,
+          rawGroove.translate(0, sy, 0) as Shape3D,
+        );
+        body = replaceShape(body, body.cut(grooveCut));
         grooveCut.delete();
       }
     }
@@ -244,15 +288,18 @@ export function buildTrayBrep(
     const pocketR =
       dims.hasFrontCap && dims.hasBackCap ? dims.innerCornerRadius : 0.1;
 
-    const mainPocket = drawRoundedRectangle(
+    const rawPocket = drawRoundedRectangle(
       dims.innerWidth,
       cutYLen,
       pocketR,
     )
       .sketchOnPlane('XY', pocketBaseZ)
-      .extrude(dims.outerHeight - pocketBaseZ + 1.0)
-      .translate(0, cutYMid, 0) as Shape3D;
-    body = body.cut(mainPocket);
+      .extrude(dims.outerHeight - pocketBaseZ + 1.0) as Shape3D;
+    const mainPocket = replaceShape(
+      rawPocket,
+      rawPocket.translate(0, cutYMid, 0) as Shape3D,
+    );
+    body = replaceShape(body, body.cut(mainPocket));
     mainPocket.delete();
 
     // Cut vertical divider slots into left & right interior walls (starting at slotBottomZ)
@@ -261,18 +308,24 @@ export function buildTrayBrep(
       const slotCutW = dims.effectiveSlotDepth + 0.5;
       const slotCenterX = dims.innerWidth / 2 + (dims.effectiveSlotDepth - 0.5) / 2;
       for (const sy of dims.slotPositionsY) {
-        const leftSlot = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
+        const rawLeft = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
           .sketchOnPlane('XY', dims.slotBottomZ)
-          .extrude(slotH)
-          .translate(-slotCenterX, sy, 0) as Shape3D;
-        body = body.cut(leftSlot);
+          .extrude(slotH) as Shape3D;
+        const leftSlot = replaceShape(
+          rawLeft,
+          rawLeft.translate(-slotCenterX, sy, 0) as Shape3D,
+        );
+        body = replaceShape(body, body.cut(leftSlot));
         leftSlot.delete();
 
-        const rightSlot = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
+        const rawRight = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
           .sketchOnPlane('XY', dims.slotBottomZ)
-          .extrude(slotH)
-          .translate(slotCenterX, sy, 0) as Shape3D;
-        body = body.cut(rightSlot);
+          .extrude(slotH) as Shape3D;
+        const rightSlot = replaceShape(
+          rawRight,
+          rawRight.translate(slotCenterX, sy, 0) as Shape3D,
+        );
+        body = replaceShape(body, body.cut(rightSlot));
         rightSlot.delete();
       }
     }
@@ -285,54 +338,67 @@ export function buildTrayBrep(
     dims.magnetPositions.length > 0 &&
     dims.effectiveMagnetDepth > 0
   ) {
-    const r = config.magnetDiameter / 2;
+    const r = dims.effectiveMagnetDiameter / 2;
     for (const pos of dims.magnetPositions) {
-      const magHole =
+      const rawMag =
         config.magnetHoleShape === 'star'
-          ? (makeStarMagnetCutter(
-              config.magnetDiameter,
+          ? makeStarMagnetCutter(
+              dims.effectiveMagnetDiameter,
               dims.effectiveMagnetDepth,
               6,
-            ).translate(pos.x, pos.y, 0) as Shape3D)
+            )
           : (drawCircle(r)
               .sketchOnPlane('XY', -0.2)
-              .extrude(dims.effectiveMagnetDepth + 0.2)
-              .translate(pos.x, pos.y, 0) as Shape3D);
-      body = body.cut(magHole);
+              .extrude(dims.effectiveMagnetDepth + 0.2) as Shape3D);
+      const magHole = replaceShape(
+        rawMag,
+        rawMag.translate(pos.x, pos.y, 0) as Shape3D,
+      );
+      body = replaceShape(body, body.cut(magHole));
       magHole.delete();
     }
   }
 
-  // Cut optional female dovetail interlock sockets (-X / -Y)
-  if (config.enableInterlocks) {
+  // Cut optional female dovetail interlock sockets (-X / -Y), open at top for vertical slide-in
+  if (dims.dovetailEnabled) {
     const tol = config.interlockTolerance;
-    const tabH = Math.max(6, dims.outerHeight - dims.footHeight - 3.0) + tol * 2;
-    const tabZ = dims.footHeight + 1.0 - tol;
+    const socketZ = dims.dovetailTabZ - tol;
+    const socketH = Math.max(4, dims.outerHeight - socketZ + 1.0);
 
-    if (config.interlockSides === 'x' || config.interlockSides === 'both') {
+    if (dims.hasXInterlock) {
       for (const sy of dims.dovetailPositionsY) {
-        const socket = makeDovetailSolid(
-          tabH,
+        const rawSocket = makeDovetailSolid(
+          socketH,
           DOVETAIL_DEPTH,
           DOVETAIL_NECK_W,
           DOVETAIL_HEAD_W,
           tol,
-        )
-          .rotate(-90, [0, 0, 0], [0, 0, 1])
-          .translate(-dims.outerWidth / 2, sy, tabZ) as Shape3D;
-        body = body.cut(socket);
+        );
+        const rotSocket = replaceShape(
+          rawSocket,
+          rawSocket.rotate(-90, [0, 0, 0], [0, 0, 1]) as Shape3D,
+        );
+        const socket = replaceShape(
+          rotSocket,
+          rotSocket.translate(-dims.outerWidth / 2, sy, socketZ) as Shape3D,
+        );
+        body = replaceShape(body, body.cut(socket));
         socket.delete();
       }
     }
-    if (config.interlockSides === 'y' || config.interlockSides === 'both') {
-      const socket = makeDovetailSolid(
-        tabH,
+    if (dims.hasYFrontInterlock) {
+      const rawSocket = makeDovetailSolid(
+        socketH,
         DOVETAIL_DEPTH,
         DOVETAIL_NECK_W,
         DOVETAIL_HEAD_W,
         tol,
-      ).translate(0, -dims.outerLength / 2, tabZ) as Shape3D;
-      body = body.cut(socket);
+      );
+      const socket = replaceShape(
+        rawSocket,
+        rawSocket.translate(0, -dims.outerLength / 2, socketZ) as Shape3D,
+      );
+      body = replaceShape(body, body.cut(socket));
       socket.delete();
     }
   }
@@ -361,7 +427,8 @@ export function buildDividerBrep(
     const topTrim = drawRoundedRectangle(w + 2.0, t + 2.0, 0.1)
       .sketchOnPlane('XY', h)
       .extrude(extra + 1.0) as Shape3D;
-    div = div.cut(topTrim);
+    div = replaceShape(div, div.cut(topTrim));
+    topTrim.delete();
   } else {
     div = drawRoundedRectangle(w, t, 0.2)
       .sketchOnPlane('XY', 0)
@@ -377,18 +444,27 @@ export function buildDividerBrep(
       .close()
       .sketchOnPlane('XZ', -(t + 2.0) / 2)
       .extrude(t + 2.0) as Shape3D;
-    return div.cut(vCut);
+    const result = replaceShape(div, div.cut(vCut));
+    vCut.delete();
+    return result;
   }
 
   if (config.dividerStyle === 'stepped-label') {
     const tabW = Math.min(config.labelTabWidth, w * 0.6);
     const tabH = Math.min(6.5, h * 0.4);
-    const tab = drawRoundedRectangle(tabW, t, 0.2)
+    const rawTab = drawRoundedRectangle(tabW, t, 0.2)
       .sketchOnPlane('XY', -0.5)
-      .extrude(tabH + 0.5)
-      .rotate(config.labelAngleDeg, [0, 0, 0], [1, 0, 0])
-      .translate(-w / 2 + tabW / 2 + 1.5, 0, h) as Shape3D;
-    div = div.fuse(tab);
+      .extrude(tabH + 0.5) as Shape3D;
+    const rotTab = replaceShape(
+      rawTab,
+      rawTab.rotate(config.labelAngleDeg, [0, 0, 0], [1, 0, 0]) as Shape3D,
+    );
+    const tab = replaceShape(
+      rotTab,
+      rotTab.translate(-w / 2 + tabW / 2 + dims.labelTabOffsetX, 0, h) as Shape3D,
+    );
+    div = replaceShape(div, div.fuse(tab));
+    tab.delete();
   }
 
   return div;
@@ -407,9 +483,15 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
   }
 
   if (config.partMode === 'divider') {
-    const div = buildDividerBrep(config, dims)
-      .rotate(90, [0, 0, 0], [1, 0, 0])
-      .translate(0, 0, config.dividerThickness / 2) as Shape3D;
+    const raw = buildDividerBrep(config, dims);
+    const rot = replaceShape(
+      raw,
+      raw.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
+    );
+    const div = replaceShape(
+      rot,
+      rot.translate(0, 0, config.dividerThickness / 2) as Shape3D,
+    );
     return [{ name: 'SlotBit_Divider', shape: div }];
   }
 
@@ -422,9 +504,15 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
     return labels.map((lbl, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
-      const div = buildDividerBrep(config, dims)
-        .rotate(90, [0, 0, 0], [1, 0, 0])
-        .translate(col * stepX, -row * stepY, config.dividerThickness / 2) as Shape3D;
+      const raw = buildDividerBrep(config, dims);
+      const rot = replaceShape(
+        raw,
+        raw.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
+      );
+      const div = replaceShape(
+        rot,
+        rot.translate(col * stepX, -row * stepY, config.dividerThickness / 2) as Shape3D,
+      );
       const safeName = lbl.replace(/[^a-zA-Z0-9._-]/g, '_') || `div_${idx + 1}`;
       return { name: `Divider_${safeName}`, shape: div };
     });
@@ -436,11 +524,11 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
   ];
   const count = Math.min(config.previewDividerCount, dims.slotPositionsY.length);
   for (let i = 0; i < count; i++) {
-    const div = buildDividerBrep(config, dims).translate(
-      0,
-      dims.slotPositionsY[i],
-      dims.slotBottomZ,
-    ) as Shape3D;
+    const raw = buildDividerBrep(config, dims);
+    const div = replaceShape(
+      raw,
+      raw.translate(0, dims.slotPositionsY[i], dims.slotBottomZ) as Shape3D,
+    );
     parts.push({ name: `Divider_${i + 1}`, shape: div });
   }
   return parts;

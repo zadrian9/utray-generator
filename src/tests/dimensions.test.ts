@@ -160,6 +160,44 @@ describe('computeDimensions', () => {
     expect(locked.innerWidth).toBeCloseTo(plain.innerWidth - 6.0, 2);
     expect(locked.effectiveWallX).toBeCloseTo(DEFAULT_CONFIG.wallThickness + 3.0, 2);
   });
+
+  it('omits Y-axis dovetails on open ends and emits a warning', () => {
+    const dims = computeDimensions({
+      ...DEFAULT_CONFIG,
+      endCaps: 'none',
+      enableInterlocks: true,
+      interlockSides: 'both',
+    });
+    expect(dims.hasXInterlock).toBe(true);
+    expect(dims.hasYFrontInterlock).toBe(false);
+    expect(dims.hasYBackInterlock).toBe(false);
+    expect(dims.warnings.some((w) => w.includes('Y-axis dovetail'))).toBe(true);
+  });
+
+  it('clamps oversized magnet diameter on 1U feet and warns', () => {
+    const dims = computeDimensions({
+      ...DEFAULT_CONFIG,
+      widthMode: '1U',
+      enableMagnets: true,
+      magnetHoleShape: 'star',
+      magnetDiameter: 12.0,
+    });
+    expect(dims.effectiveMagnetDiameter).toBeLessThan(12.0);
+    expect(dims.warnings.some((w) => w.includes('Magnet diameter clamped'))).toBe(true);
+  });
+
+  it('suppresses dovetails and warns when tray height above base is < 4mm', () => {
+    const dims = computeDimensions({
+      ...DEFAULT_CONFIG,
+      baseMode: 'gridfinity-standard',
+      wallHeight: 10,
+      floorThickness: 4.0,
+      enableInterlocks: true,
+    });
+    expect(dims.dovetailEnabled).toBe(false);
+    expect(dims.warnings.some((w) => w.includes('too low for dovetail'))).toBe(true);
+    expect(dims.warnings.some((w) => w.includes('very shallow'))).toBe(true);
+  });
 });
 
 describe('generateOpenSCAD', () => {
@@ -178,8 +216,9 @@ describe('generateOpenSCAD', () => {
     const scad = generateOpenSCAD(cfg);
     expect(scad).toContain('outer_width = 31;');
     expect(scad).toContain('end_caps = "front";');
-    expect(scad).toContain('has_front_cap = true;');
-    expect(scad).toContain('has_back_cap = false;');
+    expect(scad).toContain('has_front_cap = (end_caps == "both" || end_caps == "front");');
+    expect(scad).toContain('slot_positions_y = (slot_count > 0)');
+    expect(scad).toContain('rotate([-90, 0, 0])');
     expect(scad).toContain('magnet_hole_shape = "star";');
     expect(scad).toContain('module star_magnet_hole(d, h, points = 6)');
     expect(scad).toContain('inner_bottom_radius = 10;');
