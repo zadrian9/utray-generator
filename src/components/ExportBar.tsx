@@ -1,5 +1,13 @@
 import React from 'react';
-import { Code, Download, FileCode2, FolderOpen, Loader2, Save } from 'lucide-react';
+import {
+  Code,
+  Download,
+  FileCode2,
+  FolderOpen,
+  Loader2,
+  Save,
+  Share2,
+} from 'lucide-react';
 import type { PartMode } from '../types/config';
 
 interface ExportBarProps {
@@ -12,6 +20,7 @@ interface ExportBarProps {
   onPreviewScad: () => void;
   onSavePreset: () => void;
   onLoadPreset: (file: File) => void;
+  onShareLink: () => void;
 }
 
 export const ExportBar: React.FC<ExportBarProps> = ({
@@ -24,6 +33,7 @@ export const ExportBar: React.FC<ExportBarProps> = ({
   onPreviewScad,
   onSavePreset,
   onLoadPreset,
+  onShareLink,
 }) => {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -43,6 +53,14 @@ export const ExportBar: React.FC<ExportBarProps> = ({
       </div>
 
       <div className="export-actions">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={onShareLink}
+          title="Copy shareable URL with current configuration"
+        >
+          <Share2 size={14} /> Share
+        </button>
         <button
           type="button"
           className="btn-secondary"

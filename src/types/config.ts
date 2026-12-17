@@ -98,7 +98,7 @@ export const DEFAULT_CONFIG: GeneratorConfig = {
   wallThickness: 2.4,
   floorThickness: 1.6,
   innerBottomRadius: 10.0,
-  endCaps: 'both',
+  endCaps: 'none',
   gridClearance: 0.5,
   outerCornerRadius: 3.75,
 
@@ -127,6 +127,48 @@ export const DEFAULT_CONFIG: GeneratorConfig = {
   plateColumns: 4,
   plateSpacing: 4.0,
 };
+
+export const MODULAR_LOCK_KEYS = [
+  'wallHeight',
+  'wallThickness',
+  'innerBottomRadius',
+  'gridClearance',
+  'outerCornerRadius',
+  'baseMode',
+  'floorThickness',
+  'bottomRounding',
+  'slotPitch',
+  'dividerThickness',
+  'slotClearance',
+  'slotDepth',
+  'dividerStyle',
+  'labelTabWidth',
+  'labelAngleDeg',
+  'dividerHeightOffset',
+  'enableInterlocks',
+  'interlockSides',
+  'interlockTolerance',
+] as const;
+
+export type ModularLockKey = (typeof MODULAR_LOCK_KEYS)[number];
+
+export const MODULAR_LOCK_SET: ReadonlySet<string> = new Set(MODULAR_LOCK_KEYS);
+
+export const MODULAR_MATING_SUMMARY = [
+  'Wall height, wall thickness, & inner bottom corner radius (ensures flush end-to-end U-channel alignment)',
+  'Base profile (GF Recessed / GF Standard / Flat Bottom), floor thickness, & bottom rounding',
+  'Slot pitch, divider thickness, slot clearance/depth, & divider style (keeps dividers interchangeable)',
+  'Interlock geometry & tolerance (ensures dovetails mate across trays)',
+];
+
+export interface SavedProfile {
+  id: string;
+  name: string;
+  config: GeneratorConfig;
+  modularLocked: boolean;
+  schemaVersion: number;
+  updatedAt: number;
+}
 
 export interface AppPreset {
   id: string;

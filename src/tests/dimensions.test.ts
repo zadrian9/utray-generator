@@ -37,6 +37,7 @@ describe('computeDimensions', () => {
       lengthMode: 'units',
       lengthUnits: 4, // 167.5mm outer, ~162.7mm inner, ~152.7mm usable
       slotPitch: 14,
+      endCaps: 'both',
     };
     const dims = computeDimensions(cfg);
     expect(dims.slotCount).toBe(11);
