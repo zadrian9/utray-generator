@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import type { GeneratorConfig } from '../types/config';
 import {
   computeDimensions,
+  DOVETAIL_DEPTH,
+  DOVETAIL_HEAD_W,
+  DOVETAIL_NECK_W,
   GRIDFINITY_FOOT_CHAMFER_BOT,
   GRIDFINITY_FOOT_CHAMFER_TOP,
   GRIDFINITY_FOOT_HEIGHT,
@@ -233,6 +236,41 @@ function createLabelTexture(text: string): THREE.CanvasTexture {
   return tex;
 }
 
+function createDovetail2DShape(
+  depth: number,
+  neckW: number,
+  headW: number,
+  tol = 0,
+): THREE.Shape {
+  const d = depth + tol;
+  const nw = neckW + tol * 2;
+  const hw = headW + tol * 2;
+  const s = new THREE.Shape();
+  s.moveTo(-nw / 2, 0);
+  s.lineTo(nw / 2, 0);
+  s.lineTo(hw / 2, d);
+  s.lineTo(-hw / 2, d);
+  s.closePath();
+  return s;
+}
+
+function createStar2DShape(diameter: number, points = 6): THREE.Shape {
+  const rIn = diameter / 2;
+  const rOut = rIn + 0.45;
+  const s = new THREE.Shape();
+  const total = points * 2;
+  for (let i = 0; i < total; i++) {
+    const a = (i * Math.PI) / points;
+    const r = i % 2 === 0 ? rOut : rIn;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) s.moveTo(x, y);
+    else s.lineTo(x, y);
+  }
+  s.closePath();
+  return s;
+}
+
 function createUTroughCrossSectionShape(
   outerW: number,
   zBottom: number,
@@ -240,6 +278,7 @@ function createUTroughCrossSectionShape(
   innerW: number,
   troughZ: number,
   innerR: number,
+  leftOuterX = -outerW / 2,
 ): THREE.Shape {
   const shape = new THREE.Shape();
   const hwOut = outerW / 2;
@@ -247,7 +286,7 @@ function createUTroughCrossSectionShape(
   const r = Math.max(0.1, Math.min(innerR, hwIn - 0.05, zTop - troughZ - 0.1));
 
   // Outer bottom-left -> bottom-right -> top-right -> inner top-right -> U-trough -> inner top-left -> top-left
-  shape.moveTo(-hwOut, zBottom);
+  shape.moveTo(leftOuterX, zBottom);
   shape.lineTo(hwOut, zBottom);
   shape.lineTo(hwOut, zTop);
   shape.lineTo(hwIn, zTop);
@@ -261,7 +300,7 @@ function createUTroughCrossSectionShape(
     shape.lineTo(-hwIn, troughZ);
   }
   shape.lineTo(-hwIn, zTop);
-  shape.lineTo(-hwOut, zTop);
+  shape.lineTo(leftOuterX, zTop);
   shape.closePath();
   return shape;
 }
@@ -295,6 +334,19 @@ export function buildTrayPreviewGroup(
   const isGridfinity = config.baseMode !== 'flat-bottom';
   const useUTrough = dims.effectiveInnerBottomRadius > 0.2;
   const useChannelMode = useUTrough || !dims.hasFrontCap || !dims.hasBackCap;
+  const bodyCornerR = useChannelMode
+    ? dims.effectiveOuterCornerRadius
+    : dims.outerCornerRadius;
+  const hasXInterlock =
+    config.enableInterlocks &&
+    (config.interlockSides === 'x' || config.interlockSides === 'both');
+  const hasYInterlock =
+    config.enableInterlocks &&
+    (config.interlockSides === 'y' || config.interlockSides === 'both');
+  const leftSkinThickness = DOVETAIL_DEPTH + 0.4;
+  const leftChannelOuterX = hasXInterlock
+    ? -dims.outerWidth / 2 + leftSkinThickness
+    : -dims.outerWidth / 2;
 
   // 1. Upper tray walls & trough
   if (!useChannelMode) {
@@ -315,9 +367,7 @@ export function buildTrayPreviewGroup(
     group.add(upperMesh);
   } else {
     // Channel / U-trough interior with configurable front/back end caps
-    const wallStartZ = isGridfinity
-      ? Math.max(dims.floorZ, GRIDFINITY_FOOT_HEIGHT)
-      : dims.floorZ;
+    const wallStartZ = dims.slotBottomZ;
 
     const endWallH = Math.max(1, dims.outerHeight - wallStartZ);
     const yInStart = dims.cavityYStart;
@@ -330,7 +380,7 @@ export function buildTrayPreviewGroup(
           createRoundedRectShape(
             dims.outerWidth,
             capThickness,
-            Math.min(dims.outerCornerRadius, capThickness / 2),
+            Math.min(bodyCornerR, capThickness / 2),
             0,
             -(dims.outerLength + dims.innerLength) / 4,
           ),
@@ -350,7 +400,7 @@ export function buildTrayPreviewGroup(
           createRoundedRectShape(
             dims.outerWidth,
             capThickness,
-            Math.min(dims.outerCornerRadius, capThickness / 2),
+            Math.min(bodyCornerR, capThickness / 2),
             0,
             (dims.outerLength + dims.innerLength) / 4,
           ),
@@ -373,9 +423,6 @@ export function buildTrayPreviewGroup(
     const chanR = useUTrough ? dims.effectiveInnerBottomRadius : 0;
     const chanBottomZ = useUTrough ? dims.troughBottomZ : dims.slotBottomZ;
     const grooveDrop = useUTrough ? dims.bottomSlotDepth : 0;
-    const troughZBot = isGridfinity
-      ? Math.min(wallStartZ, Math.max(0.8, chanBottomZ - grooveDrop - 0.8))
-      : wallStartZ;
 
     const normalShape = createUTroughCrossSectionShape(
       dims.outerWidth,
@@ -384,6 +431,7 @@ export function buildTrayPreviewGroup(
       dims.innerWidth,
       chanBottomZ,
       chanR,
+      leftChannelOuterX,
     );
     const grooveShape = createUTroughCrossSectionShape(
       dims.outerWidth,
@@ -392,35 +440,8 @@ export function buildTrayPreviewGroup(
       dims.innerWidth + 2 * dims.effectiveSlotDepth,
       chanBottomZ - grooveDrop,
       useUTrough ? chanR + dims.effectiveSlotDepth : 0,
+      leftChannelOuterX,
     );
-
-    // If low-profile trough dips below 4.75mm, keep lower support cradle inside foot bevel
-    const needsLowerCradle =
-      useUTrough && isGridfinity && dims.troughBottomZ < GRIDFINITY_FOOT_HEIGHT;
-    const cradleW = Math.min(
-      dims.outerWidth - 6.0,
-      dims.innerWidth + 2 * dims.effectiveSlotDepth + 1.6,
-    );
-    const lowerNormalShape = needsLowerCradle
-      ? createUTroughCrossSectionShape(
-          cradleW,
-          troughZBot,
-          GRIDFINITY_FOOT_HEIGHT,
-          dims.innerWidth,
-          dims.troughBottomZ,
-          dims.effectiveInnerBottomRadius,
-        )
-      : null;
-    const lowerGrooveShape = needsLowerCradle
-      ? createUTroughCrossSectionShape(
-          cradleW,
-          troughZBot,
-          GRIDFINITY_FOOT_HEIGHT,
-          dims.innerWidth + 2 * dims.effectiveSlotDepth,
-          dims.troughBottomZ - dims.bottomSlotDepth,
-          dims.effectiveInnerBottomRadius + dims.effectiveSlotDepth,
-        )
-      : null;
 
     let cursorY = yInStart;
     for (const sy of slots) {
@@ -428,21 +449,12 @@ export function buildTrayPreviewGroup(
       const s1 = sy + halfSw;
       if (s0 > cursorY + 0.02) {
         group.add(extrudeCrossSectionAlongY(normalShape, cursorY, s0, trayMat));
-        if (lowerNormalShape) {
-          group.add(extrudeCrossSectionAlongY(lowerNormalShape, cursorY, s0, trayMat));
-        }
       }
       group.add(extrudeCrossSectionAlongY(grooveShape, s0, s1, trayMat));
-      if (lowerGrooveShape) {
-        group.add(extrudeCrossSectionAlongY(lowerGrooveShape, s0, s1, trayMat));
-      }
       cursorY = s1;
     }
     if (yInEnd > cursorY + 0.02) {
       group.add(extrudeCrossSectionAlongY(normalShape, cursorY, yInEnd, trayMat));
-      if (lowerNormalShape) {
-        group.add(extrudeCrossSectionAlongY(lowerNormalShape, cursorY, yInEnd, trayMat));
-      }
     }
   }
 
@@ -454,7 +466,7 @@ export function buildTrayPreviewGroup(
       const bevelGeo = buildRoundedRectLoft(
         dims.outerWidth,
         dims.outerLength,
-        dims.outerCornerRadius,
+        bodyCornerR,
         0,
         0,
         0,
@@ -470,11 +482,11 @@ export function buildTrayPreviewGroup(
       group.add(bevelMesh);
     }
 
-    const straightFloorH = Math.max(0.2, dims.floorZ - rBot);
+    const straightFloorH = Math.max(0.2, dims.slotBottomZ - rBot);
     const floorShape = createRoundedRectShape(
       dims.outerWidth,
       dims.outerLength,
-      dims.outerCornerRadius,
+      bodyCornerR,
     );
     const floorMesh = new THREE.Mesh(
       extrudeXYToThreeUp(floorShape, straightFloorH, rBot),
@@ -484,17 +496,17 @@ export function buildTrayPreviewGroup(
     floorMesh.receiveShadow = true;
     group.add(floorMesh);
   } else {
-    // Standard Gridfinity solid floor above 4.75mm
-    if (config.baseMode === 'gridfinity-standard' && dims.floorZ > GRIDFINITY_FOOT_HEIGHT) {
+    // Standard Gridfinity solid floor above 4.75mm up to slotBottomZ
+    if (dims.slotBottomZ > GRIDFINITY_FOOT_HEIGHT) {
       const stdFloorShape = createRoundedRectShape(
         dims.outerWidth,
         dims.outerLength,
-        dims.outerCornerRadius,
+        bodyCornerR,
       );
       const stdFloorMesh = new THREE.Mesh(
         extrudeXYToThreeUp(
           stdFloorShape,
-          dims.floorZ - GRIDFINITY_FOOT_HEIGHT,
+          dims.slotBottomZ - GRIDFINITY_FOOT_HEIGHT,
           GRIDFINITY_FOOT_HEIGHT,
         ),
         trayMat,
@@ -504,47 +516,7 @@ export function buildTrayPreviewGroup(
       group.add(stdFloorMesh);
     }
 
-    // Low-profile recessed floor well inside foot footprint (only when square-bottomed)
-    const isRecessed =
-      config.baseMode === 'gridfinity-low-profile' &&
-      dims.floorZ < GRIDFINITY_FOOT_HEIGHT &&
-      !useUTrough;
-
-    if (isRecessed) {
-      const wellInset = 3.2;
-      const wellW = Math.max(4, dims.innerWidth - 2 * wellInset);
-      const wellL = Math.max(6, dims.innerLength - 2 * wellInset);
-      const wellR = Math.max(0.4, dims.innerCornerRadius - wellInset);
-
-      // Recessed floor slab at Z = floorZ
-      const wellFloorShape = createRoundedRectShape(wellW, wellL, wellR);
-      const wellFloorMesh = new THREE.Mesh(
-        extrudeXYToThreeUp(wellFloorShape, 0.4, dims.floorZ - 0.4),
-        trayMat,
-      );
-      wellFloorMesh.receiveShadow = true;
-      group.add(wellFloorMesh);
-
-      // Step-ledge connecting innerWidth/innerLength at Z=4.75 down to wellW/wellL
-      const ledgeShape = createRoundedRectShape(
-        dims.innerWidth + 1.0,
-        dims.innerLength + 1.0,
-        dims.innerCornerRadius,
-      );
-      ledgeShape.holes.push(createRoundedRectPath(wellW, wellL, wellR));
-      const ledgeMesh = new THREE.Mesh(
-        extrudeXYToThreeUp(
-          ledgeShape,
-          GRIDFINITY_FOOT_HEIGHT - dims.floorZ,
-          dims.floorZ,
-        ),
-        trayMat,
-      );
-      ledgeMesh.receiveShadow = true;
-      group.add(ledgeMesh);
-    }
-
-    // Chamfered Gridfinity foot cells from Z=0 to Z=4.75mm (never buried!)
+    // Chamfered Gridfinity foot cells from Z=0 to Z=4.75mm
     for (const cell of dims.footCells) {
       const tier1 = buildFootTierGeometry(
         cell,
@@ -571,7 +543,7 @@ export function buildTrayPreviewGroup(
         GRIDFINITY_FOOT_CHAMFER_TOP,
         0,
         false,
-        !isRecessed && !useUTrough,
+        true,
       );
       for (const g of [tier1, tier2, tier3]) {
         const m = new THREE.Mesh(g, trayMat);
@@ -581,39 +553,96 @@ export function buildTrayPreviewGroup(
       }
     }
 
-    // Visual magnet hole indicators on bottom
+    // Visual magnet hole indicators on bottom (circle or star press-fit)
     if (config.enableMagnets && dims.magnetPositions.length > 0) {
-      const magGeo = new THREE.CylinderGeometry(
-        config.magnetDiameter / 2,
-        config.magnetDiameter / 2,
-        0.4,
-        20,
-      );
+      let magGeo: THREE.BufferGeometry;
+      if (config.magnetHoleShape === 'star') {
+        const starShape = createStar2DShape(config.magnetDiameter, 6);
+        magGeo = extrudeXYToThreeUp(starShape, 0.45, -0.05);
+      } else {
+        magGeo = new THREE.CylinderGeometry(
+          config.magnetDiameter / 2,
+          config.magnetDiameter / 2,
+          0.45,
+          20,
+        );
+        magGeo.translate(0, 0.175, 0);
+      }
       for (const pos of dims.magnetPositions) {
         const magMesh = new THREE.Mesh(magGeo, accentMat);
-        magMesh.position.set(pos.x, 0.15, -pos.y);
+        magMesh.position.set(pos.x, 0, -pos.y);
         group.add(magMesh);
       }
     }
   }
 
-  // 3. Optional dovetail interlock tabs on +X / +Y
+  // 3. Optional dovetail interlocks (real trapezoidal male tabs + matching female sockets)
+  if (hasXInterlock && useChannelMode) {
+    // Build -X outer wall skin with female dovetail socket cutouts
+    const skinX0 = -dims.outerWidth / 2;
+    const skinX1 = skinX0 + leftSkinThickness;
+    const skinY0 = dims.cavityYStart;
+    const skinY1 = dims.cavityYEnd;
+    const tol = config.interlockTolerance;
+    const d = DOVETAIL_DEPTH + tol;
+    const nw = DOVETAIL_NECK_W + tol * 2;
+    const hw = DOVETAIL_HEAD_W + tol * 2;
+
+    const skinShape = new THREE.Shape();
+    skinShape.moveTo(skinX0, skinY0);
+    for (const sy of [...dims.dovetailPositionsY].sort((a, b) => a - b)) {
+      skinShape.lineTo(skinX0, sy - nw / 2);
+      skinShape.lineTo(skinX0 + d, sy - hw / 2);
+      skinShape.lineTo(skinX0 + d, sy + hw / 2);
+      skinShape.lineTo(skinX0, sy + nw / 2);
+    }
+    skinShape.lineTo(skinX0, skinY1);
+    skinShape.lineTo(skinX1, skinY1);
+    skinShape.lineTo(skinX1, skinY0);
+    skinShape.closePath();
+
+    const skinH = Math.max(1, dims.outerHeight - dims.slotBottomZ);
+    const skinMesh = new THREE.Mesh(
+      extrudeXYToThreeUp(skinShape, skinH, dims.slotBottomZ),
+      trayMat,
+    );
+    skinMesh.castShadow = true;
+    skinMesh.receiveShadow = true;
+    group.add(skinMesh);
+  }
+
   if (config.enableInterlocks) {
     const tabH = Math.max(6, dims.outerHeight - dims.footHeight - 3.0);
-    const tabY = dims.footHeight + 1.0 + tabH / 2;
-    const tabGeo = new THREE.BoxGeometry(2.2, tabH, 5.2);
+    const tabZ = dims.footHeight + 1.0;
 
-    if (config.interlockSides === 'x' || config.interlockSides === 'both') {
-      for (const sy of [-dims.outerLength * 0.25, dims.outerLength * 0.25]) {
-        const tab = new THREE.Mesh(tabGeo, accentMat);
-        tab.position.set(dims.outerWidth / 2 + 1.0, tabY, -sy);
+    if (hasXInterlock) {
+      const maleShape = createDovetail2DShape(
+        DOVETAIL_DEPTH,
+        DOVETAIL_NECK_W,
+        DOVETAIL_HEAD_W,
+        0,
+      );
+      const maleGeo = extrudeXYToThreeUp(maleShape, tabH, tabZ);
+      maleGeo.rotateY(-Math.PI / 2);
+      for (const sy of dims.dovetailPositionsY) {
+        const tab = new THREE.Mesh(maleGeo, accentMat);
+        tab.position.set(dims.outerWidth / 2, 0, -sy);
+        tab.castShadow = true;
         group.add(tab);
       }
     }
-    if (config.interlockSides === 'y' || config.interlockSides === 'both') {
-      const tabYGeo = new THREE.BoxGeometry(5.2, tabH, 2.2);
-      const tab = new THREE.Mesh(tabYGeo, accentMat);
-      tab.position.set(0, tabY, -(dims.outerLength / 2 + 1.0));
+
+    if (hasYInterlock) {
+      const maleShape = createDovetail2DShape(
+        DOVETAIL_DEPTH,
+        DOVETAIL_NECK_W,
+        DOVETAIL_HEAD_W,
+        0,
+      );
+      const maleGeo = extrudeXYToThreeUp(maleShape, tabH, tabZ);
+      const tab = new THREE.Mesh(maleGeo, accentMat);
+      tab.position.set(0, 0, -dims.outerLength / 2);
+      tab.castShadow = true;
       group.add(tab);
     }
   }

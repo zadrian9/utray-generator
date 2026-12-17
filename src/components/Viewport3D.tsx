@@ -269,9 +269,6 @@ export const Viewport3D: React.FC<Viewport3DProps> = ({ config }) => {
           <span className="hud-label">Usable Depth</span>
           <span className="hud-val">
             {dims.effectiveToolDepth.toFixed(1)} mm
-            {dims.recessedFloorClearanceSaved > 0 && (
-              <em className="hud-badge">+{dims.recessedFloorClearanceSaved.toFixed(2)}mm saved</em>
-            )}
           </span>
         </div>
       </div>

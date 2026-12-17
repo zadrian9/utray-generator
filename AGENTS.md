@@ -16,13 +16,13 @@ Browser-based parametric 3D CAD generator combining **Bitfinity** (low-profile G
   - `.github/workflows/deploy.yml` & `vite.config.ts`: Automated GitHub Pages build/test/deploy with dynamic subpath `base` and Workbox PWA config.
 
 ## Current Status & Priorities
-- Implemented: Three base modes (`GF Recessed`, `GF Standard`, `Flat Bottom` with adjustable thickness & bottom edge rounding), curved U-trough interior (`innerBottomRadius`, auto-clamping to full U on narrow widths), configurable U-channel end caps (`None` default, `Both`, `Front`, `Back`), Modular Profile Lock (`MODULAR_LOCK_KEYS`) + saved profiles, Local-First Dual Storage + Offline PWA (`replicad_single.wasm` precached), Shareable `#cfg=` configuration links, interactive X-section cutaway, STEP/STL/OpenSCAD export, and 14 Vitest unit tests.
+- Implemented: Two base modes (`Gridfinity Standard`, `Flat Bottom` with adjustable thickness ≥2.0mm & bottom edge rounding), curved U-trough interior (`innerBottomRadius`, auto-clamping to full U on narrow widths) with uniform outer corner radius, configurable U-channel end caps (`None` default, `Both`, `Front`, `Back`), in-footprint trapezoidal male/female dovetail interlocks (shrinks `innerWidth` to preserve Gridfinity outer footprint), configurable magnet diameter/depth + Circular/Star Press-Fit hole profile, Modular Profile Lock (`MODULAR_LOCK_KEYS`) + saved profiles, Local-First Dual Storage + Offline PWA (`replicad_single.wasm` precached), Shareable `#cfg=` configuration links, interactive X-section cutaway, STEP/STL/OpenSCAD export, and 15 Vitest unit tests.
 
 ## Key Invariants & Gotchas
 - `replicad-opencascadejs` `.wasm` must be copied to `public/` via `scripts/copy-wasm.mjs` (runs on `postinstall`/`predev`/`prebuild`) so the Web Worker's `locateFile` resolves it cleanly using `import.meta.env.BASE_URL`.
 - Workbox `cacheId` (`slotbit-finity-generator`), IndexedDB (`slotbit-finity-generator-db`), and `localStorage` keys are namespaced to avoid collisions on the shared `zadrian9.github.io` origin.
 - `[hidden] { display: none !important; }` in `src/index.css` ensures flex buttons (`#folderReconnectBtn`, `#lockStorageBtn`, install button) stay hidden when `[hidden]` is set.
-- Square-bottom low-profile recessed floor cavity must stay safely inside the 4.75mm Gridfinity foot chamfer below `Z = 4.75mm` to avoid thin-wall breakthroughs; curved U-troughs preserve `>= 0.8mm` floor under continuous grooves.
+- Curved U-troughs preserve `>= 0.8mm` floor under continuous grooves, both base modes enforce a minimum `2.0mm` floor thickness, and enabling dovetail interlocks thickens walls inward (`effectiveWallX`) so female sockets stay inside the Gridfinity outer footprint.
 - Keep boolean cutting tools slightly oversized (`0.5mm`–`1.0mm` past open faces) in `replicadBuilder.ts` and `.delete()` temporary OCCT shapes after boolean operations to prevent WASM heap exhaustion across consecutive exports.
 
 ## Dev & Verification Commands (Windows PowerShell)

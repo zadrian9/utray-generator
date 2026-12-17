@@ -1,5 +1,10 @@
 import type { GeneratorConfig } from '../types/config';
-import { computeDimensions } from './dimensions';
+import {
+  computeDimensions,
+  DOVETAIL_DEPTH,
+  DOVETAIL_HEAD_W,
+  DOVETAIL_NECK_W,
+} from './dimensions';
 
 function esc(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -26,14 +31,16 @@ outer_width = ${dims.outerWidth};
 outer_length = ${dims.outerLength};
 wall_height = ${dims.outerHeight};
 wall_thickness = ${config.wallThickness};
-floor_thickness = ${config.floorThickness};
+effective_wall_x = ${dims.effectiveWallX};
+floor_thickness = ${Math.max(2.0, config.floorThickness)};
 outer_corner_radius = ${dims.outerCornerRadius};
+upper_corner_radius = ${dims.effectiveOuterCornerRadius};
 end_caps = "${config.endCaps}"; // [both, front, back, none]
 has_front_cap = ${dims.hasFrontCap ? 'true' : 'false'};
 has_back_cap = ${dims.hasBackCap ? 'true' : 'false'};
 
-/* [Base & Low-Profile Gridfinity] */
-base_mode = "${config.baseMode}"; // [gridfinity-low-profile, gridfinity-standard, flat-bottom]
+/* [Base & Gridfinity] */
+base_mode = "${config.baseMode}"; // [gridfinity-standard, flat-bottom]
 grid_unit = 42.0;
 grid_clearance = ${config.gridClearance};
 foot_height = ${isGridfinity ? 4.75 : 0};
@@ -45,6 +52,7 @@ bottom_slot_depth = ${dims.bottomSlotDepth};
 slot_bottom_z = ${dims.slotBottomZ};
 divider_bottom_radius = ${dims.dividerBottomRadius};
 enable_magnets = ${config.enableMagnets ? 'true' : 'false'};
+magnet_hole_shape = "${config.magnetHoleShape}"; // [circle, star]
 magnet_diameter = ${config.magnetDiameter};
 magnet_depth = ${dims.effectiveMagnetDepth || config.magnetDepth};
 
@@ -52,6 +60,9 @@ magnet_depth = ${dims.effectiveMagnetDepth || config.magnetDepth};
 enable_interlocks = ${config.enableInterlocks ? 'true' : 'false'};
 interlock_sides = "${config.interlockSides}"; // [x, y, both]
 interlock_tolerance = ${config.interlockTolerance};
+dovetail_depth = ${DOVETAIL_DEPTH};
+dovetail_neck_w = ${DOVETAIL_NECK_W};
+dovetail_head_w = ${DOVETAIL_HEAD_W};
 
 /* [Slots & Dividers] */
 slot_pitch = ${config.slotPitch};
@@ -72,9 +83,10 @@ plate_spacing = ${config.plateSpacing};
 $fn = 32;
 
 // Derived values
-inner_width = outer_width - 2 * wall_thickness;
-inner_length = outer_length - 2 * wall_thickness;
-inner_radius = max(0.5, outer_corner_radius - wall_thickness);
+inner_width = ${dims.innerWidth};
+inner_length = ${dims.innerLength};
+inner_radius = max(0.5, upper_corner_radius - effective_wall_x);
+dovetail_positions_y = [${dims.dovetailPositionsY.join(', ')}];
 slot_width = divider_thickness + 2 * slot_clearance;
 divider_width = inner_width + 2 * slot_depth - 2 * slot_clearance;
 divider_height = max(4, (wall_height - slot_bottom_z) + divider_height_offset);
@@ -137,6 +149,17 @@ module u_trough_2d(w, h, r) {
   }
 }
 
+module star_magnet_hole(d, h, points = 6) {
+  r_in = d / 2;
+  r_out = r_in + 0.45;
+  pts = [for (i = [0 : points * 2 - 1])
+    let(a = i * 180 / points, r = (i % 2 == 0) ? r_out : r_in)
+    [cos(a) * r, sin(a) * r]
+  ];
+  linear_extrude(h)
+    polygon(pts);
+}
+
 module dovetail_profile(h, depth, neck_w, head_w, tol = 0) {
   d = depth + tol;
   nw = neck_w + tol * 2;
@@ -156,13 +179,13 @@ module dovetail_profile(h, depth, neck_w, head_w, tol = 0) {
 module slotbit_tray() {
   difference() {
     union() {
-      if (base_mode == "gridfinity-low-profile" || base_mode == "gridfinity-standard") {
+      if (base_mode == "gridfinity-standard") {
         // Upper tray body starts at Z = foot_height (4.75mm)
         translate([0, 0, foot_height])
           linear_extrude(wall_height - foot_height)
-            rounded_rect_2d(outer_width, outer_length, outer_corner_radius);
+            rounded_rect_2d(outer_width, outer_length, upper_corner_radius);
 
-        // Low-profile / standard Gridfinity feet
+        // Standard Gridfinity feet
         for (c = foot_cells) {
           translate([c[0], c[1], 0])
             gridfinity_foot(c[2], c[3], c[4]);
@@ -172,32 +195,32 @@ module slotbit_tray() {
         if (bottom_rounding > 0.05) {
           hull() {
             linear_extrude(0.01)
-              rounded_rect_2d(max(4, outer_width - 2 * bottom_rounding), max(4, outer_length - 2 * bottom_rounding), max(0.4, outer_corner_radius - bottom_rounding));
+              rounded_rect_2d(max(4, outer_width - 2 * bottom_rounding), max(4, outer_length - 2 * bottom_rounding), max(0.4, upper_corner_radius - bottom_rounding));
             translate([0, 0, bottom_rounding])
               linear_extrude(0.01)
-                rounded_rect_2d(outer_width, outer_length, outer_corner_radius);
+                rounded_rect_2d(outer_width, outer_length, upper_corner_radius);
           }
           translate([0, 0, bottom_rounding])
             linear_extrude(wall_height - bottom_rounding)
-              rounded_rect_2d(outer_width, outer_length, outer_corner_radius);
+              rounded_rect_2d(outer_width, outer_length, upper_corner_radius);
         } else {
           linear_extrude(wall_height)
-            rounded_rect_2d(outer_width, outer_length, outer_corner_radius);
+            rounded_rect_2d(outer_width, outer_length, upper_corner_radius);
         }
       }
 
       // Male dovetail interlock tabs (+X and/or +Y)
       if (enable_interlocks) {
         if (interlock_sides == "x" || interlock_sides == "both") {
-          for (sy = [-outer_length * 0.25, outer_length * 0.25]) {
+          for (sy = dovetail_positions_y) {
             translate([outer_width / 2, sy, foot_height + 1.0])
               rotate([0, 0, -90])
-                dovetail_profile(max(6, wall_height - foot_height - 3.0), 2.2, 4.0, 5.6, 0);
+                dovetail_profile(max(6, wall_height - foot_height - 3.0), dovetail_depth, dovetail_neck_w, dovetail_head_w, 0);
           }
         }
         if (interlock_sides == "y" || interlock_sides == "both") {
           translate([0, outer_length / 2, foot_height + 1.0])
-            dovetail_profile(max(6, wall_height - foot_height - 3.0), 2.2, 4.0, 5.6, 0);
+            dovetail_profile(max(6, wall_height - foot_height - 3.0), dovetail_depth, dovetail_neck_w, dovetail_head_w, 0);
         }
       }
     }
@@ -227,16 +250,6 @@ module slotbit_tray() {
         linear_extrude(wall_height - slot_bottom_z + 1.0)
           rounded_rect_2d(inner_width, cut_y_len, (has_front_cap && has_back_cap) ? inner_radius : 0.1);
 
-      // Bitfinity-style recessed floor well inside foot footprint (only in low-profile mode)
-      if (base_mode == "gridfinity-low-profile" && floor_z < foot_height) {
-        well_inset = 3.2; // stays safely inside foot bevel
-        well_w = max(4, inner_width - 2 * well_inset);
-        well_l = max(6, inner_length - 2 * well_inset);
-        translate([0, 0, floor_z])
-          linear_extrude(foot_height - floor_z + 0.5)
-            rounded_rect_2d(well_w, well_l, max(0.5, inner_radius - well_inset));
-      }
-
       // Vertical divider slots on left & right inner walls (starting strictly at slot_bottom_z)
       slot_center_x = inner_width / 2 + (slot_depth - 0.5) / 2;
       for (sy = slot_positions_y) {
@@ -251,26 +264,31 @@ module slotbit_tray() {
       }
     }
 
-    // Optional Gridfinity magnet holes
-    if (enable_magnets && (base_mode == "gridfinity-low-profile" || base_mode == "gridfinity-standard")) {
+    // Optional Gridfinity magnet holes (circle or star press-fit)
+    if (enable_magnets && base_mode == "gridfinity-standard") {
       for (m = magnet_positions) {
-        translate([m[0], m[1], -0.1])
-          cylinder(d = magnet_diameter, h = magnet_depth + 0.1);
+        translate([m[0], m[1], -0.1]) {
+          if (magnet_hole_shape == "star") {
+            star_magnet_hole(magnet_diameter, magnet_depth + 0.1, 6);
+          } else {
+            cylinder(d = magnet_diameter, h = magnet_depth + 0.1);
+          }
+        }
       }
     }
 
     // Female dovetail interlock sockets (-X and/or -Y)
     if (enable_interlocks) {
       if (interlock_sides == "x" || interlock_sides == "both") {
-        for (sy = [-outer_length * 0.25, outer_length * 0.25]) {
+        for (sy = dovetail_positions_y) {
           translate([-outer_width / 2, sy, foot_height + 1.0 - interlock_tolerance])
             rotate([0, 0, -90])
-              dovetail_profile(max(6, wall_height - foot_height - 3.0) + interlock_tolerance * 2, 2.2, 4.0, 5.6, interlock_tolerance);
+              dovetail_profile(max(6, wall_height - foot_height - 3.0) + interlock_tolerance * 2, dovetail_depth, dovetail_neck_w, dovetail_head_w, interlock_tolerance);
         }
       }
       if (interlock_sides == "y" || interlock_sides == "both") {
         translate([0, -outer_length / 2, foot_height + 1.0 - interlock_tolerance])
-          dovetail_profile(max(6, wall_height - foot_height - 3.0) + interlock_tolerance * 2, 2.2, 4.0, 5.6, interlock_tolerance);
+          dovetail_profile(max(6, wall_height - foot_height - 3.0) + interlock_tolerance * 2, dovetail_depth, dovetail_neck_w, dovetail_head_w, interlock_tolerance);
       }
     }
   }

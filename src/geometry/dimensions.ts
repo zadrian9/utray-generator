@@ -7,6 +7,11 @@ export const GRIDFINITY_FOOT_VERTICAL = 1.8;
 export const GRIDFINITY_FOOT_CHAMFER_TOP = 2.15;
 export const GRIDFINITY_FOOT_INSET = 2.95; // 0.8 + 2.15 per side
 
+export const DOVETAIL_DEPTH = 2.2;
+export const DOVETAIL_NECK_W = 3.8;
+export const DOVETAIL_HEAD_W = 5.6;
+export const DOVETAIL_WALL_ALLOWANCE = DOVETAIL_DEPTH + 0.8; // 3.0mm extra wall thickness
+
 export interface FootCell {
   cx: number;
   cy: number;
@@ -23,6 +28,9 @@ export interface ComputedDimensions {
   innerLength: number;
   innerCornerRadius: number;
   outerCornerRadius: number;
+  effectiveOuterCornerRadius: number;
+  effectiveWallX: number;
+  dovetailPositionsY: number[];
 
   // End caps & cavity span
   hasFrontCap: boolean;
@@ -180,7 +188,7 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
   const outerLength = computeOuterLength(config);
   const outerHeight = Math.max(10, config.wallHeight);
   const wallT = Math.max(1.2, config.wallThickness);
-  const floorT = Math.max(1.0, config.floorThickness);
+  const floorT = Math.max(2.0, config.floorThickness);
 
   const outerCornerRadius = Math.min(
     config.outerCornerRadius,
@@ -188,27 +196,38 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
     outerLength * 0.35,
   );
 
-  const innerWidth = Math.max(6, outerWidth - 2 * wallT);
-  const innerLength = Math.max(10, outerLength - 2 * wallT);
-  const innerCornerRadius = Math.max(0.5, outerCornerRadius - wallT);
+  const hasXInterlock =
+    config.enableInterlocks &&
+    (config.interlockSides === 'x' || config.interlockSides === 'both');
+  const hasYInterlock =
+    config.enableInterlocks &&
+    (config.interlockSides === 'y' || config.interlockSides === 'both');
+
+  const effectiveWallX = Number(
+    (wallT + (hasXInterlock ? DOVETAIL_WALL_ALLOWANCE : 0)).toFixed(3),
+  );
+  const effectiveWallY = wallT + (hasYInterlock ? DOVETAIL_WALL_ALLOWANCE : 0);
+
+  const innerWidth = Math.max(6, outerWidth - 2 * effectiveWallX);
+  const innerLength = Math.max(10, outerLength - 2 * effectiveWallY);
+  const innerCornerRadius = Math.max(0.5, outerCornerRadius - effectiveWallX);
 
   const endCaps = config.endCaps ?? 'both';
   const hasFrontCap = endCaps === 'both' || endCaps === 'front';
   const hasBackCap = endCaps === 'both' || endCaps === 'back';
-  const cavityYStart = Number((-outerLength / 2 + (hasFrontCap ? wallT : 0)).toFixed(3));
-  const cavityYEnd = Number((outerLength / 2 - (hasBackCap ? wallT : 0)).toFixed(3));
+  const cavityYStart = Number((-outerLength / 2 + (hasFrontCap ? effectiveWallY : 0)).toFixed(3));
+  const cavityYEnd = Number((outerLength / 2 - (hasBackCap ? effectiveWallY : 0)).toFixed(3));
   const cavityLength = Number(Math.max(4, cavityYEnd - cavityYStart).toFixed(3));
   const cavityCenterY = Number(((cavityYStart + cavityYEnd) / 2).toFixed(3));
 
+  const dovetailPositionsY =
+    outerLength >= 70
+      ? [Number((-outerLength * 0.25).toFixed(3)), Number((outerLength * 0.25).toFixed(3))]
+      : [0];
+
   const isGridfinity = config.baseMode !== 'flat-bottom';
   const footHeight = isGridfinity ? GRIDFINITY_FOOT_HEIGHT : 0;
-
-  let floorZ = floorT;
-  if (config.baseMode === 'gridfinity-low-profile') {
-    floorZ = Math.min(floorT, GRIDFINITY_FOOT_HEIGHT);
-  } else if (config.baseMode === 'gridfinity-standard') {
-    floorZ = GRIDFINITY_FOOT_HEIGHT + floorT;
-  }
+  const floorZ = isGridfinity ? GRIDFINITY_FOOT_HEIGHT + floorT : floorT;
 
   // Slot geometry — always leave >= 1.0mm of solid outer wall behind every slot
   const maxSafeSlotDepth = Math.max(0.4, wallT - 1.0);
@@ -220,10 +239,7 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
   }
 
   const requestedInnerR = Math.max(0, config.innerBottomRadius ?? 0);
-  const troughBottomZ =
-    config.baseMode === 'gridfinity-low-profile' && requestedInnerR < 4.0
-      ? GRIDFINITY_FOOT_HEIGHT
-      : floorZ;
+  const troughBottomZ = floorZ;
 
   const maxInnerR = Math.max(
     0,
@@ -237,16 +253,14 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
   const bottomSlotDepth =
     effectiveInnerBottomRadius > 0.2
       ? Number(
-          Math.min(effectiveSlotDepth, Math.max(0.4, troughBottomZ - 0.8)).toFixed(3),
+          Math.min(effectiveSlotDepth, Math.max(0.4, floorT - 0.8)).toFixed(3),
         )
       : 0;
 
   const slotBottomZ =
-    effectiveInnerBottomRadius >= 4.0
+    effectiveInnerBottomRadius > 0.2
       ? troughBottomZ - bottomSlotDepth
-      : isGridfinity
-        ? Math.max(floorZ, GRIDFINITY_FOOT_HEIGHT)
-        : floorZ;
+      : floorZ;
 
   const effectiveBottomRounding =
     config.baseMode === 'flat-bottom'
@@ -258,11 +272,12 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
         )
       : 0;
 
-  // Standard Gridfinity bins have a solid 4.75mm base + floor; low-profile recesses into the 4.75mm foot.
-  const recessedFloorClearanceSaved =
-    config.baseMode === 'gridfinity-low-profile'
-      ? Math.max(0, Number((GRIDFINITY_FOOT_HEIGHT - floorZ).toFixed(3)))
-      : 0;
+  const effectiveOuterCornerRadius =
+    effectiveInnerBottomRadius > 0.2 || !hasFrontCap || !hasBackCap
+      ? 0.6
+      : outerCornerRadius;
+
+  const recessedFloorClearanceSaved = 0;
 
   const effectiveToolDepth = Math.max(2, outerHeight - floorZ);
 
@@ -360,6 +375,9 @@ export function computeDimensions(config: GeneratorConfig): ComputedDimensions {
     innerLength: Number(innerLength.toFixed(3)),
     innerCornerRadius: Number(innerCornerRadius.toFixed(3)),
     outerCornerRadius: Number(outerCornerRadius.toFixed(3)),
+    effectiveOuterCornerRadius: Number(effectiveOuterCornerRadius.toFixed(3)),
+    effectiveWallX,
+    dovetailPositionsY,
     hasFrontCap,
     hasBackCap,
     cavityYStart,

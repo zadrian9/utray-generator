@@ -46,16 +46,16 @@ describe('computeDimensions', () => {
     expect(dims.slotPositionsY[6] - dims.slotPositionsY[5]).toBeCloseTo(14, 3);
   });
 
-  it('warns and clamps magnet depth when floorThickness is too thin', () => {
+  it('warns and clamps magnet depth when magnetDepth exceeds available floor height', () => {
     const cfg: GeneratorConfig = {
       ...DEFAULT_CONFIG,
-      baseMode: 'gridfinity-low-profile',
+      baseMode: 'gridfinity-standard',
       enableMagnets: true,
-      floorThickness: 1.6,
-      magnetDepth: 2.2,
+      floorThickness: 2.0, // floorZ = 6.75mm
+      magnetDepth: 8.0,
     };
     const dims = computeDimensions(cfg);
-    expect(dims.effectiveMagnetDepth).toBeLessThanOrEqual(1.1);
+    expect(dims.effectiveMagnetDepth).toBeCloseTo(6.25, 2);
     expect(dims.warnings.some((w) => w.includes('Floor height'))).toBe(true);
   });
 
@@ -75,16 +75,20 @@ describe('computeDimensions', () => {
     expect(dims.recessedFloorClearanceSaved).toBe(0);
   });
 
-  it('keeps slotBottomZ at 4.75mm in square-bottom low-profile mode so slots never cut into feet', () => {
-    const cfg: GeneratorConfig = {
+  it('enforces a minimum 2.0mm floor thickness in both Gridfinity Standard and Flat Bottom modes', () => {
+    const gf = computeDimensions({
       ...DEFAULT_CONFIG,
-      baseMode: 'gridfinity-low-profile',
-      floorThickness: 1.6,
-      innerBottomRadius: 0,
-    };
-    const dims = computeDimensions(cfg);
-    expect(dims.floorZ).toBe(1.6);
-    expect(dims.slotBottomZ).toBe(4.75);
+      baseMode: 'gridfinity-standard',
+      floorThickness: 1.0,
+    });
+    expect(gf.floorZ).toBe(6.75); // 4.75 + 2.0
+
+    const flat = computeDimensions({
+      ...DEFAULT_CONFIG,
+      baseMode: 'flat-bottom',
+      floorThickness: 0.8,
+    });
+    expect(flat.floorZ).toBe(2.0);
   });
 
   it('auto-clamps innerBottomRadius to a full U-trough on 0.5U trays and preserves >= 0.8mm floor under grooves', () => {
@@ -144,6 +148,18 @@ describe('computeDimensions', () => {
     expect(none.hasBackCap).toBe(false);
     expect(none.cavityLength).toBeCloseTo(none.outerLength, 2);
   });
+
+  it('shrinks innerWidth to accommodate dovetail sockets while keeping outerWidth within Gridfinity unit size', () => {
+    const plain = computeDimensions({ ...DEFAULT_CONFIG, enableInterlocks: false });
+    const locked = computeDimensions({
+      ...DEFAULT_CONFIG,
+      enableInterlocks: true,
+      interlockSides: 'x',
+    });
+    expect(locked.outerWidth).toBe(plain.outerWidth);
+    expect(locked.innerWidth).toBeCloseTo(plain.innerWidth - 6.0, 2);
+    expect(locked.effectiveWallX).toBeCloseTo(DEFAULT_CONFIG.wallThickness + 3.0, 2);
+  });
 });
 
 describe('generateOpenSCAD', () => {
@@ -153,6 +169,10 @@ describe('generateOpenSCAD', () => {
       widthMode: '0.75U',
       labels: ['M3', 'M4', 'M5'],
       enableInterlocks: true,
+      enableMagnets: true,
+      magnetHoleShape: 'star',
+      magnetDiameter: 6.5,
+      magnetDepth: 2.5,
       endCaps: 'front',
     };
     const scad = generateOpenSCAD(cfg);
@@ -160,6 +180,8 @@ describe('generateOpenSCAD', () => {
     expect(scad).toContain('end_caps = "front";');
     expect(scad).toContain('has_front_cap = true;');
     expect(scad).toContain('has_back_cap = false;');
+    expect(scad).toContain('magnet_hole_shape = "star";');
+    expect(scad).toContain('module star_magnet_hole(d, h, points = 6)');
     expect(scad).toContain('inner_bottom_radius = 10;');
     expect(scad).toContain('module u_trough_2d(w, h, r)');
     expect(scad).toContain('bottom_rounding = 0;');

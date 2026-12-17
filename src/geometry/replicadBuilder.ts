@@ -9,6 +9,9 @@ import {
 import type { GeneratorConfig } from '../types/config';
 import {
   computeDimensions,
+  DOVETAIL_DEPTH,
+  DOVETAIL_HEAD_W,
+  DOVETAIL_NECK_W,
   GRIDFINITY_FOOT_CHAMFER_BOT,
   GRIDFINITY_FOOT_HEIGHT,
   GRIDFINITY_FOOT_INSET,
@@ -79,11 +82,36 @@ function makeUTroughCutter(
     .extrude(yLength) as Shape3D;
 }
 
+function makeStarMagnetCutter(
+  diameter: number,
+  depth: number,
+  points = 6,
+): Shape3D {
+  const rIn = diameter / 2;
+  const rOut = rIn + 0.45;
+  const total = points * 2;
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < total; i++) {
+    const a = (i * Math.PI) / points;
+    const r = i % 2 === 0 ? rOut : rIn;
+    pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  const pen = draw(pts[0]);
+  for (let i = 1; i < pts.length; i++) {
+    pen.lineTo(pts[i]);
+  }
+  return pen
+    .close()
+    .sketchOnPlane('XY', -0.2)
+    .extrude(depth + 0.2) as Shape3D;
+}
+
 export function buildTrayBrep(
   config: GeneratorConfig,
   dims: ComputedDimensions = computeDimensions(config),
 ): Shape3D {
   const isGridfinity = config.baseMode !== 'flat-bottom';
+  const upperCornerR = dims.effectiveOuterCornerRadius;
   let body: Shape3D;
 
   if (isGridfinity) {
@@ -92,15 +120,16 @@ export function buildTrayBrep(
     body = drawRoundedRectangle(
       dims.outerWidth,
       dims.outerLength,
-      dims.outerCornerRadius,
+      upperCornerR,
     )
       .sketchOnPlane('XY', GRIDFINITY_FOOT_HEIGHT)
       .extrude(upperH) as Shape3D;
 
-    // Fuse each Gridfinity foot cell
+    // Fuse each Gridfinity foot cell (keeps standard 3.75mm Gridfinity foot radius)
     for (const cell of dims.footCells) {
       const foot = buildFootCellBrep(cell);
       body = body.fuse(foot);
+      foot.delete();
     }
   } else {
     // Flat-bottom body with optional bottom edge rounding
@@ -109,28 +138,29 @@ export function buildTrayBrep(
       const s0 = drawRoundedRectangle(
         Math.max(4, dims.outerWidth - 2 * rBot),
         Math.max(4, dims.outerLength - 2 * rBot),
-        Math.max(0.4, dims.outerCornerRadius - rBot),
+        Math.max(0.4, upperCornerR - rBot),
       ).sketchOnPlane('XY', 0) as Sketch;
       const s1 = drawRoundedRectangle(
         dims.outerWidth,
         dims.outerLength,
-        dims.outerCornerRadius,
+        upperCornerR,
       ).sketchOnPlane('XY', rBot + 0.05) as Sketch;
       const bevel = s0.loftWith(s1, { ruled: true });
 
       const upper = drawRoundedRectangle(
         dims.outerWidth,
         dims.outerLength,
-        dims.outerCornerRadius,
+        upperCornerR,
       )
         .sketchOnPlane('XY', rBot)
         .extrude(Math.max(1, dims.outerHeight - rBot)) as Shape3D;
       body = upper.fuse(bevel);
+      bevel.delete();
     } else {
       body = drawRoundedRectangle(
         dims.outerWidth,
         dims.outerLength,
-        dims.outerCornerRadius,
+        upperCornerR,
       )
         .sketchOnPlane('XY', 0)
         .extrude(dims.outerHeight) as Shape3D;
@@ -143,20 +173,30 @@ export function buildTrayBrep(
     const tabZ = dims.footHeight + 1.0;
 
     if (config.interlockSides === 'x' || config.interlockSides === 'both') {
-      for (const sy of [-dims.outerLength * 0.25, dims.outerLength * 0.25]) {
-        const tab = makeDovetailSolid(tabH, 2.2, 4.0, 5.6, 0)
+      for (const sy of dims.dovetailPositionsY) {
+        const tab = makeDovetailSolid(
+          tabH,
+          DOVETAIL_DEPTH,
+          DOVETAIL_NECK_W,
+          DOVETAIL_HEAD_W,
+          0,
+        )
           .rotate(-90, [0, 0, 0], [0, 0, 1])
           .translate(dims.outerWidth / 2, sy, tabZ) as Shape3D;
         body = body.fuse(tab);
+        tab.delete();
       }
     }
     if (config.interlockSides === 'y' || config.interlockSides === 'both') {
-      const tab = makeDovetailSolid(tabH, 2.2, 4.0, 5.6, 0).translate(
+      const tab = makeDovetailSolid(
+        tabH,
+        DOVETAIL_DEPTH,
+        DOVETAIL_NECK_W,
+        DOVETAIL_HEAD_W,
         0,
-        dims.outerLength / 2,
-        tabZ,
-      ) as Shape3D;
+      ).translate(0, dims.outerLength / 2, tabZ) as Shape3D;
       body = body.fuse(tab);
+      tab.delete();
     }
   }
 
@@ -215,20 +255,6 @@ export function buildTrayBrep(
     body = body.cut(mainPocket);
     mainPocket.delete();
 
-    // Bitfinity-style recessed floor well inside foot footprint (only in low-profile mode when floorZ < 4.75)
-    if (config.baseMode === 'gridfinity-low-profile' && dims.floorZ < GRIDFINITY_FOOT_HEIGHT) {
-      const wellInset = 3.2;
-      const wellW = Math.max(4, dims.innerWidth - 2 * wellInset);
-      const wellL = Math.max(6, dims.innerLength - 2 * wellInset);
-      const wellR = Math.max(0.4, dims.innerCornerRadius - wellInset);
-
-      const wellPocket = drawRoundedRectangle(wellW, wellL, wellR)
-        .sketchOnPlane('XY', dims.floorZ)
-        .extrude(GRIDFINITY_FOOT_HEIGHT - dims.floorZ + 0.5) as Shape3D;
-      body = body.cut(wellPocket);
-      wellPocket.delete();
-    }
-
     // Cut vertical divider slots into left & right interior walls (starting at slotBottomZ)
     if (dims.slotPositionsY.length > 0) {
       const slotH = dims.outerHeight - dims.slotBottomZ + 1.0;
@@ -252,7 +278,7 @@ export function buildTrayBrep(
     }
   }
 
-  // Cut optional magnet holes from Z = -0.2 upward
+  // Cut optional magnet holes from Z = -0.2 upward (circle or star press-fit)
   if (
     config.enableMagnets &&
     isGridfinity &&
@@ -261,11 +287,19 @@ export function buildTrayBrep(
   ) {
     const r = config.magnetDiameter / 2;
     for (const pos of dims.magnetPositions) {
-      const magHole = drawCircle(r)
-        .sketchOnPlane('XY', -0.2)
-        .extrude(dims.effectiveMagnetDepth + 0.2)
-        .translate(pos.x, pos.y, 0) as Shape3D;
+      const magHole =
+        config.magnetHoleShape === 'star'
+          ? (makeStarMagnetCutter(
+              config.magnetDiameter,
+              dims.effectiveMagnetDepth,
+              6,
+            ).translate(pos.x, pos.y, 0) as Shape3D)
+          : (drawCircle(r)
+              .sketchOnPlane('XY', -0.2)
+              .extrude(dims.effectiveMagnetDepth + 0.2)
+              .translate(pos.x, pos.y, 0) as Shape3D);
       body = body.cut(magHole);
+      magHole.delete();
     }
   }
 
@@ -276,20 +310,30 @@ export function buildTrayBrep(
     const tabZ = dims.footHeight + 1.0 - tol;
 
     if (config.interlockSides === 'x' || config.interlockSides === 'both') {
-      for (const sy of [-dims.outerLength * 0.25, dims.outerLength * 0.25]) {
-        const socket = makeDovetailSolid(tabH, 2.2, 4.0, 5.6, tol)
+      for (const sy of dims.dovetailPositionsY) {
+        const socket = makeDovetailSolid(
+          tabH,
+          DOVETAIL_DEPTH,
+          DOVETAIL_NECK_W,
+          DOVETAIL_HEAD_W,
+          tol,
+        )
           .rotate(-90, [0, 0, 0], [0, 0, 1])
           .translate(-dims.outerWidth / 2, sy, tabZ) as Shape3D;
         body = body.cut(socket);
+        socket.delete();
       }
     }
     if (config.interlockSides === 'y' || config.interlockSides === 'both') {
-      const socket = makeDovetailSolid(tabH, 2.2, 4.0, 5.6, tol).translate(
-        0,
-        -dims.outerLength / 2,
-        tabZ,
-      ) as Shape3D;
+      const socket = makeDovetailSolid(
+        tabH,
+        DOVETAIL_DEPTH,
+        DOVETAIL_NECK_W,
+        DOVETAIL_HEAD_W,
+        tol,
+      ).translate(0, -dims.outerLength / 2, tabZ) as Shape3D;
       body = body.cut(socket);
+      socket.delete();
     }
   }
 

@@ -24,6 +24,7 @@ import {
   type GeneratorConfig,
   type InterlockSides,
   type LabelPreset,
+  type MagnetHoleShape,
   type SavedProfile,
   type WidthMode,
 } from '../types/config';
@@ -386,31 +387,32 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         {openSections.base && (
           <div className="section-body">
             <label className="field-label">Bottom Type {isLocked('baseMode') && '🔒'}</label>
-            <div className="seg-control three-col">
-              <button
-                type="button"
-                disabled={isLocked('baseMode')}
-                className={config.baseMode === 'gridfinity-low-profile' ? 'active' : ''}
-                onClick={() => onChange({ baseMode: 'gridfinity-low-profile' as BaseMode })}
-                title="Bitfinity-style recessed floor inside 4.75mm Gridfinity feet"
-              >
-                GF Recessed
-              </button>
+            <div className="seg-control">
               <button
                 type="button"
                 disabled={isLocked('baseMode')}
                 className={config.baseMode === 'gridfinity-standard' ? 'active' : ''}
-                onClick={() => onChange({ baseMode: 'gridfinity-standard' as BaseMode })}
-                title="Standard solid 4.75mm Gridfinity base + floor above"
+                onClick={() =>
+                  onChange({
+                    baseMode: 'gridfinity-standard' as BaseMode,
+                    floorThickness: Math.max(2.0, config.floorThickness),
+                  })
+                }
+                title="Standard 4.75mm Gridfinity base + floor above (min 2.0mm)"
               >
-                GF Standard
+                Gridfinity Standard
               </button>
               <button
                 type="button"
                 disabled={isLocked('baseMode')}
                 className={config.baseMode === 'flat-bottom' ? 'active' : ''}
-                onClick={() => onChange({ baseMode: 'flat-bottom' as BaseMode })}
-                title="Flat bottom with adjustable thickness and edge rounding"
+                onClick={() =>
+                  onChange({
+                    baseMode: 'flat-bottom' as BaseMode,
+                    floorThickness: Math.max(2.0, config.floorThickness),
+                  })
+                }
+                title="Flat bottom with adjustable thickness (min 2.0mm) and edge rounding"
               >
                 Flat Bottom
               </button>
@@ -421,26 +423,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 <label>
                   {config.baseMode === 'flat-bottom'
                     ? 'Flat Bottom Thickness'
-                    : config.baseMode === 'gridfinity-standard'
-                      ? 'Floor Thickness Above Base'
-                      : 'Recessed Floor Thickness'}
+                    : 'Floor Thickness Above Base'}
                   {isLocked('floorThickness') && ' 🔒'}
                 </label>
-                <span className="mono">{config.floorThickness.toFixed(1)} mm</span>
+                <span className="mono">{Math.max(2.0, config.floorThickness).toFixed(1)} mm</span>
               </div>
               <input
                 type="range"
-                min={config.baseMode === 'flat-bottom' ? 1.0 : 1.2}
-                max={
-                  config.baseMode === 'flat-bottom'
-                    ? 10.0
-                    : config.baseMode === 'gridfinity-standard'
-                      ? 6.0
-                      : 4.4
-                }
+                min={2.0}
+                max={config.baseMode === 'flat-bottom' ? 10.0 : 6.0}
                 step={0.2}
                 disabled={isLocked('floorThickness')}
-                value={config.floorThickness}
+                value={Math.max(2.0, config.floorThickness)}
                 onChange={(e) => onChange({ floorThickness: Number(e.target.value) })}
               />
             </div>
@@ -464,15 +458,81 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             )}
 
             {config.baseMode !== 'flat-bottom' && (
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={config.enableMagnets}
-                  onChange={(e) => onChange({ enableMagnets: e.target.checked })}
-                />
-                <Magnet size={14} />
-                <span>Gridfinity Magnet Holes ({config.magnetDiameter}×{config.magnetDepth}mm)</span>
-              </label>
+              <>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={config.enableMagnets}
+                    onChange={(e) => onChange({ enableMagnets: e.target.checked })}
+                  />
+                  <Magnet size={14} />
+                  <span>
+                    Gridfinity Magnet Holes ({config.magnetDiameter.toFixed(1)}×
+                    {config.magnetDepth.toFixed(1)}mm)
+                  </span>
+                </label>
+
+                {config.enableMagnets && (
+                  <div className="sub-controls">
+                    <label className="field-label">Magnet Hole Profile</label>
+                    <div className="seg-control">
+                      <button
+                        type="button"
+                        className={config.magnetHoleShape === 'circle' ? 'active' : ''}
+                        onClick={() =>
+                          onChange({ magnetHoleShape: 'circle' as MagnetHoleShape })
+                        }
+                      >
+                        Circular
+                      </button>
+                      <button
+                        type="button"
+                        className={config.magnetHoleShape === 'star' ? 'active' : ''}
+                        onClick={() =>
+                          onChange({ magnetHoleShape: 'star' as MagnetHoleShape })
+                        }
+                        title="6-point star press-fit shape for easy magnet insertion"
+                      >
+                        Star Press-Fit
+                      </button>
+                    </div>
+
+                    <div className="slider-row">
+                      <div className="slider-head">
+                        <label>Magnet Diameter</label>
+                        <span className="mono">{config.magnetDiameter.toFixed(1)} mm</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={3.0}
+                        max={12.0}
+                        step={0.1}
+                        value={config.magnetDiameter}
+                        onChange={(e) =>
+                          onChange({ magnetDiameter: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+
+                    <div className="slider-row">
+                      <div className="slider-head">
+                        <label>Magnet Depth</label>
+                        <span className="mono">{config.magnetDepth.toFixed(1)} mm</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.0}
+                        max={5.0}
+                        step={0.1}
+                        value={config.magnetDepth}
+                        onChange={(e) =>
+                          onChange({ magnetDepth: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             <label className={`checkbox-row ${isLocked('enableInterlocks') ? 'is-locked' : ''}`}>

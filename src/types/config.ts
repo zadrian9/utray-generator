@@ -4,9 +4,11 @@ export type WidthMode = '0.5U' | '0.75U' | '1U' | '1.5U' | '2U' | '3U' | 'custom
 
 export type LengthMode = 'units' | 'custom';
 
-export type BaseMode = 'gridfinity-low-profile' | 'gridfinity-standard' | 'flat-bottom';
+export type BaseMode = 'gridfinity-standard' | 'flat-bottom';
 
 export type InterlockSides = 'x' | 'y' | 'both';
+
+export type MagnetHoleShape = 'circle' | 'star';
 
 export type DividerStyle = 'flat' | 'stepped-label' | 'cradle-v';
 
@@ -40,6 +42,7 @@ export interface GeneratorConfig {
   baseMode: BaseMode;
   bottomRounding: number;
   enableMagnets: boolean;
+  magnetHoleShape: MagnetHoleShape;
   magnetDiameter: number;
   magnetDepth: number;
 
@@ -96,15 +99,16 @@ export const DEFAULT_CONFIG: GeneratorConfig = {
   customLengthMm: 167.5,
   wallHeight: 22,
   wallThickness: 2.4,
-  floorThickness: 1.6,
+  floorThickness: 2.0,
   innerBottomRadius: 10.0,
   endCaps: 'none',
   gridClearance: 0.5,
   outerCornerRadius: 3.75,
 
-  baseMode: 'gridfinity-low-profile',
+  baseMode: 'gridfinity-standard',
   bottomRounding: 1.2,
   enableMagnets: false,
+  magnetHoleShape: 'circle',
   magnetDiameter: 6.2,
   magnetDepth: 2.2,
 
@@ -156,9 +160,10 @@ export const MODULAR_LOCK_SET: ReadonlySet<string> = new Set(MODULAR_LOCK_KEYS);
 
 export const MODULAR_MATING_SUMMARY = [
   'Wall height, wall thickness, & inner bottom corner radius (ensures flush end-to-end U-channel alignment)',
-  'Base profile (GF Recessed / GF Standard / Flat Bottom), floor thickness, & bottom rounding',
+  'Base profile (Gridfinity Standard / Flat Bottom), floor thickness (≥2mm), & bottom rounding',
   'Slot pitch, divider thickness, slot clearance/depth, & divider style (keeps dividers interchangeable)',
   'Interlock geometry & tolerance (ensures dovetails mate across trays)',
+  'Magnet hole profile (Circular vs. Star Press-Fit), diameter, & depth',
 ];
 
 export interface SavedProfile {
@@ -180,15 +185,15 @@ export interface AppPreset {
 export const APP_PRESETS: AppPreset[] = [
   {
     id: 'bitfinity-1u',
-    name: 'Bitfinity Drill Tray (1U × 4U)',
-    description: 'Low-profile recessed floor, 14mm pitch, stepped drill labels',
+    name: 'Standard Drill Tray (1U × 4U)',
+    description: 'Gridfinity Standard base, 2mm floor, 14mm pitch, stepped drill labels',
     patch: {
       widthMode: '1U',
       lengthMode: 'units',
       lengthUnits: 4,
       wallHeight: 22,
-      floorThickness: 1.6,
-      baseMode: 'gridfinity-low-profile',
+      floorThickness: 2.0,
+      baseMode: 'gridfinity-standard',
       slotPitch: 14,
       dividerStyle: 'stepped-label',
       enableInterlocks: false,
@@ -205,8 +210,8 @@ export const APP_PRESETS: AppPreset[] = [
       lengthMode: 'units',
       lengthUnits: 5,
       wallHeight: 20,
-      floorThickness: 1.6,
-      baseMode: 'gridfinity-low-profile',
+      floorThickness: 2.0,
+      baseMode: 'gridfinity-standard',
       slotPitch: 14,
       dividerStyle: 'stepped-label',
       enableInterlocks: false,
@@ -223,8 +228,8 @@ export const APP_PRESETS: AppPreset[] = [
       lengthMode: 'units',
       lengthUnits: 4,
       wallHeight: 26,
-      floorThickness: 1.8,
-      baseMode: 'gridfinity-low-profile',
+      floorThickness: 2.0,
+      baseMode: 'gridfinity-standard',
       slotPitch: 14,
       dividerStyle: 'cradle-v',
       enableInterlocks: false,
@@ -235,13 +240,13 @@ export const APP_PRESETS: AppPreset[] = [
   {
     id: 'flat-interlock',
     name: 'Flat-Bottom Drawer Interlock (1.5U × 4U)',
-    description: 'Zero Gridfinity foot height, interlocking dovetail sides',
+    description: 'Zero Gridfinity foot height, 2mm min floor, interlocking dovetail sides',
     patch: {
       widthMode: '1.5U',
       lengthMode: 'units',
       lengthUnits: 4,
       wallHeight: 20,
-      floorThickness: 1.6,
+      floorThickness: 2.0,
       baseMode: 'flat-bottom',
       slotPitch: 14,
       dividerStyle: 'stepped-label',

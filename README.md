@@ -7,10 +7,10 @@ Everything runs **100% client-side** in your browser—live 3D WebGL preview via
 ## Features
 
 - **Fractional & Standard Gridfinity Widths**: `0.5U` (20.5 mm), `0.75U` (31.0 mm), `1U` (41.5 mm), `1.5U` (62.5 mm), `2U` (83.5 mm), `3U` (125.5 mm), or custom width in mm.
-- **3 Base Profiles**:
-  - **GF Recessed**: Bitfinity-style low-profile floor recessed into the 4.75 mm Gridfinity foot cavity.
-  - **GF Standard**: Traditional solid 4.75 mm Gridfinity base with configurable floor thickness above it.
-  - **Flat Bottom**: Zero Gridfinity feet with adjustable bottom thickness (`1.0–10.0 mm`) and bottom edge rounding (`0–3.0 mm`).
+- **2 Base Profiles (2.0 mm Minimum Floor) & Custom Magnets**:
+  - **Gridfinity Standard**: Traditional solid 4.75 mm Gridfinity base with configurable floor thickness above it (`2.0–6.0 mm`), plus optional magnet holes with adjustable diameter/depth and **Circular** or **Star Press-Fit** hole profiles.
+  - **Flat Bottom**: Zero Gridfinity feet with adjustable bottom thickness (`2.0–10.0 mm`) and bottom edge rounding (`0–3.0 mm`).
+  - **Dovetail Interlocks**: Trapezoidal male tabs + matching female sockets that shrink the internal U-trough to keep trays within the Gridfinity outer footprint.
 - **Curved U-Trough & Open/Closed End Caps**: Configurable `Inner Bottom Corner Radius` (auto-clamps to a full semi-circular U-trough on narrow widths) with continuous curved divider grooves, plus **U-Channel End Caps** (`None` default for modular pass-through trays, `Both`, `Front`, or `Back`).
 - **Modular Profile Lock & Saved Profiles**: Lock mating dimensions (`wallHeight`, `wallThickness`, `innerBottomRadius`, `baseMode`, `floorThickness`, `slotPitch`, `dividerThickness`, `slotClearance`, `slotDepth`, `dividerStyle`, `enableInterlocks`, etc.) while freely changing `Width`, `Length`, `End Caps`, and `Labels` across trays.
 - **100% Local-First Dual Storage & Offline PWA**: Save profiles to **Browser Cache (IndexedDB)** or directly to a **Local Folder** (`.slotbit.json` files via File System Access API), monitor storage usage, lock browser storage with `navigator.storage.persist()`, and install as an offline-capable PWA (including cached OpenCASCADE `.wasm` for offline STEP/STL export).
