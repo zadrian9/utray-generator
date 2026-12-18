@@ -1,5 +1,7 @@
 # UTray Generator
 
+**Live App (GitHub Pages):** https://zadrian9.github.io/utray-generator/
+
 A browser-based parametric 3D CAD generator for modular Gridfinity **U-channel tooling trays** and **custom dividers**, supporting fractional & whole Gridfinity widths, 14 mm modular divider pitch, curved U-trough bottom corners, open/closed end caps, and angled/stepped label dividers.
 
 Everything runs **100% client-side** in your browser—live 3D WebGL preview via Three.js, exact B-Rep CAD export (`.step`, `.stl`, and multi-body `.3mf`) via OpenCASCADE WebAssembly (`replicad`), and standalone Customizer-ready OpenSCAD (`.scad`) code generation.
@@ -38,6 +40,8 @@ npm run build
 ```
 
 ## GitHub Pages Deployment
+
+Live at **https://zadrian9.github.io/utray-generator/**.
 
 The repository includes [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and dynamic `base` path handling in [`vite.config.ts`](vite.config.ts). Pushing to `main` automatically runs tests, builds `dist/` (including the OpenCASCADE `.wasm` assets), and deploys to GitHub Pages when **Settings → Pages → Source** is set to **GitHub Actions**.
 
