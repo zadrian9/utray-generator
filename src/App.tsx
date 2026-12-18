@@ -78,7 +78,7 @@ function downloadBlob(blob: Blob, filename: string) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export function App() {
@@ -184,6 +184,7 @@ export function App() {
         if (msg.isZip) {
           const blob = new Blob([msg.buffer], { type: 'application/zip' });
           downloadBlob(blob, `${pendingExportNameRef.current}_segments.zip`);
+          spawnWorker();
         } else {
           const ext = msg.format;
           const mime =
@@ -201,6 +202,18 @@ export function App() {
         setExportError(msg.error);
         spawnWorker();
       }
+    };
+    worker.onerror = (event: ErrorEvent) => {
+      setIsExporting(false);
+      setCadStatus(null);
+      setExportError(event.message || 'CAD worker crashed during export.');
+      spawnWorker();
+    };
+    worker.onmessageerror = () => {
+      setIsExporting(false);
+      setCadStatus(null);
+      setExportError('CAD worker returned an unreadable message.');
+      spawnWorker();
     };
     workerRef.current = worker;
   }, []);
@@ -1061,6 +1074,8 @@ export function App() {
           config={config}
           isExporting={isExporting}
           cadStatus={cadStatus}
+          exportError={exportError}
+          onDismissError={() => setExportError(null)}
           onLoadSegment={handleLoadSegment}
           onExportAllZip={handleExportDrawerZip}
           onClose={() => setShowDrawerPlanner(false)}

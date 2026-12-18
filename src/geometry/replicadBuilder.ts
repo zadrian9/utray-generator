@@ -31,13 +31,19 @@ import {
   type LaneSpec,
 } from './dimensions';
 
-function replaceShape(prev: Shape3D, next: Shape3D): Shape3D {
-  if (next !== prev) {
+function deleteSafely(...handles: Array<{ delete?: () => void } | undefined | null>) {
+  for (const h of handles) {
     try {
-      prev.delete();
+      h?.delete?.();
     } catch {
       // ignore already-freed OCCT handle
     }
+  }
+}
+
+function replaceShape(prev: Shape3D, next: Shape3D): Shape3D {
+  if (next !== prev) {
+    deleteSafely(prev);
   }
   return next;
 }
@@ -65,7 +71,12 @@ function buildFootCellBrep(cell: FootCell): Shape3D {
     z3 + 0.05,
   ) as Sketch;
 
-  const foot = s0.loftWith([s1, s2, s3], { ruled: true });
+  let foot: Shape3D;
+  try {
+    foot = s0.loftWith([s1, s2, s3], { ruled: true });
+  } finally {
+    deleteSafely(s0, s1, s2, s3);
+  }
   return replaceShape(foot, foot.translate(cell.cx, cell.cy, 0) as Shape3D);
 }
 
@@ -168,7 +179,12 @@ export function buildTrayBrep(
         dims.outerLength,
         upperCornerR,
       ).sketchOnPlane('XY', rBot + 0.05) as Sketch;
-      const bevel = s0.loftWith(s1, { ruled: true });
+      let bevel: Shape3D;
+      try {
+        bevel = s0.loftWith(s1, { ruled: true });
+      } finally {
+        deleteSafely(s0, s1);
+      }
 
       const upper = drawRoundedRectangle(
         dims.outerWidth,
@@ -404,7 +420,12 @@ export function buildTrayBrep(
         dims.totalHeight + 0.3,
       );
 
-      const lipCavity = sBot.loftWith([s0, s1, s2, s3, sTop], { ruled: true });
+      let lipCavity: Shape3D;
+      try {
+        lipCavity = sBot.loftWith([s0, s1, s2, s3, sTop], { ruled: true });
+      } finally {
+        deleteSafely(sBot, s0, s1, s2, s3, sTop);
+      }
       body = replaceShape(body, body.cut(lipCavity));
       lipCavity.delete();
     } else {

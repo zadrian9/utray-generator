@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import opencascade from 'replicad-opencascadejs';
 import { setOC } from 'replicad';
 import { DEFAULT_CONFIG, type GeneratorConfig } from '../types/config';
-import { buildBrepParts } from '../geometry/replicadBuilder';
+import { buildBrepParts, buildSingleCompoundForStl } from '../geometry/replicadBuilder';
 import {
   buildStoreZip,
   export3MFToArrayBuffer,
+  weldMeshFor3MF,
 } from '../geometry/threemfExporter';
 
 let ocReady: Promise<void> | null = null;
@@ -157,6 +158,28 @@ describe('export3MFToArrayBuffer', () => {
       ]),
     ).toThrow(/no non-empty meshes/i);
   });
+
+  it('weldMeshFor3MF deduplicates shared vertices, normalizes -0, and drops degenerate triangles', () => {
+    const vertices = [
+      -0, 0, 0,
+      10, 0, 0,
+      0, 10, 0,
+      // Duplicate vertices with tiny floating-point noise (< 0.00005mm)
+      0.00001, -0.00001, 0,
+      10.00001, 0, 0,
+      10, 10, 0,
+    ];
+    const triangles = [
+      0, 1, 2,
+      3, 4, 5, // shares edge (0,1) via duplicated verts 3,4
+      0, 3, 1, // collapses to (0, 0, 1) -> degenerate, should be dropped
+    ];
+
+    const welded = weldMeshFor3MF(vertices, triangles, 4);
+    expect(welded.vertices).toEqual([0, 0, 0, 10, 0, 0, 0, 10, 0, 10, 10, 0]);
+    expect(Object.is(welded.vertices[0], -0)).toBe(false);
+    expect(welded.triangles).toEqual([0, 1, 2, 0, 1, 3]);
+  });
 });
 
 describe('replicadBuilder B-Rep Phase 2 geometry (OCCT WASM)', () => {
@@ -268,6 +291,86 @@ describe('replicadBuilder B-Rep Phase 2 geometry (OCCT WASM)', () => {
       ]);
     } finally {
       for (const p of plateParts) p.shape.delete();
+    }
+  }, 30000);
+
+  it('welds B-Rep tray and divider meshes to 0 open edges and 0 degenerate triangles', async () => {
+    await initOcForTests();
+
+    const checkManifold = (triangles: number[]) => {
+      const directed = new Map<string, number>();
+      let degenerate = 0;
+      for (let i = 0; i < triangles.length; i += 3) {
+        const a = triangles[i];
+        const b = triangles[i + 1];
+        const c = triangles[i + 2];
+        if (a === b || b === c || c === a) {
+          degenerate++;
+          continue;
+        }
+        for (const [u, v] of [
+          [a, b],
+          [b, c],
+          [c, a],
+        ]) {
+          const k = `${u},${v}`;
+          directed.set(k, (directed.get(k) ?? 0) + 1);
+        }
+      }
+      let openEdges = 0;
+      let dupDirected = 0;
+      for (const [k, cnt] of directed) {
+        if (cnt > 1) dupDirected++;
+        const [u, v] = k.split(',');
+        if (!directed.has(`${v},${u}`)) openEdges++;
+      }
+      return { openEdges, dupDirected, degenerate };
+    };
+
+    for (const partMode of ['tray', 'divider'] as const) {
+      const cfg: GeneratorConfig = {
+        ...DEFAULT_CONFIG,
+        partMode,
+        lengthUnits: 2,
+        endCaps: 'both',
+      };
+      const parts = buildBrepParts(cfg);
+      try {
+        for (const p of parts) {
+          const raw = p.shape.mesh({ tolerance: 0.05, angularTolerance: 0.1 });
+          const welded = weldMeshFor3MF(raw.vertices, raw.triangles, 4);
+          expect(welded.vertices.length).toBeLessThan(raw.vertices.length);
+          const stats = checkManifold(welded.triangles);
+          expect(stats.degenerate).toBe(0);
+          expect(stats.openEdges).toBe(0);
+          expect(stats.dupDirected).toBe(0);
+        }
+      } finally {
+        for (const p of parts) p.shape.delete();
+      }
+    }
+  }, 30000);
+
+  it('exports consecutive 1U, 2U, and 3U STEP buffers cleanly via blobSTEP()', async () => {
+    await initOcForTests();
+    for (const widthMode of ['1U', '2U', '3U'] as const) {
+      const cfg: GeneratorConfig = {
+        ...DEFAULT_CONFIG,
+        partMode: 'tray',
+        widthMode,
+        lengthUnits: 2,
+        endCaps: 'both',
+      };
+      const parts = buildBrepParts(cfg);
+      try {
+        const compound = buildSingleCompoundForStl(parts);
+        const blob = compound.blobSTEP();
+        const text = await blob.text();
+        expect(text).toContain('ISO-10303-21;');
+        expect(text).toContain('END-ISO-10303-21;');
+      } finally {
+        for (const p of parts) p.shape.delete();
+      }
     }
   }, 30000);
 });

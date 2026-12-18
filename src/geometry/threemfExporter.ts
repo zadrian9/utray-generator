@@ -136,11 +136,59 @@ export function buildStoreZip(entries: ZipEntry[]): ArrayBuffer {
   return out.buffer;
 }
 
+export function weldMeshFor3MF(
+  vertices: Float32Array | number[],
+  triangles: Uint32Array | number[],
+  decimals = 4,
+): { vertices: number[]; triangles: number[] } {
+  const factor = Math.pow(10, decimals);
+  const vertCount = Math.floor(vertices.length / 3);
+  const map = new Map<string, number>();
+  const weldedVertices: number[] = [];
+  const remap = new Uint32Array(vertCount);
+
+  for (let i = 0; i < vertCount; i++) {
+    const base = i * 3;
+    const ix = Math.round(vertices[base] * factor) || 0;
+    const iy = Math.round(vertices[base + 1] * factor) || 0;
+    const iz = Math.round(vertices[base + 2] * factor) || 0;
+    const key = `${ix},${iy},${iz}`;
+    let idx = map.get(key);
+    if (idx === undefined) {
+      idx = weldedVertices.length / 3;
+      map.set(key, idx);
+      weldedVertices.push(ix / factor, iy / factor, iz / factor);
+    }
+    remap[i] = idx;
+  }
+
+  const weldedTriangles: number[] = [];
+  for (let i = 0; i + 2 < triangles.length; i += 3) {
+    const a = remap[triangles[i]];
+    const b = remap[triangles[i + 1]];
+    const c = remap[triangles[i + 2]];
+    if (a !== b && b !== c && c !== a) {
+      weldedTriangles.push(a, b, c);
+    }
+  }
+
+  return { vertices: weldedVertices, triangles: weldedTriangles };
+}
+
 function build3mfModelXml(meshes: ThreeMfMeshPart[]): string {
-  const validMeshes = meshes.filter(
-    (m) => m.vertices.length >= 9 && m.triangles.length >= 3,
-  );
-  if (validMeshes.length === 0) {
+  const weldedMeshes = meshes
+    .map((m) => {
+      const welded = weldMeshFor3MF(m.vertices, m.triangles, 4);
+      return {
+        name: m.name,
+        role: m.role,
+        vertices: welded.vertices,
+        triangles: welded.triangles,
+      };
+    })
+    .filter((m) => m.vertices.length >= 9 && m.triangles.length >= 3);
+
+  if (weldedMeshes.length === 0) {
     throw new Error('Cannot export 3MF: no non-empty meshes provided.');
   }
 
@@ -160,7 +208,7 @@ function build3mfModelXml(meshes: ThreeMfMeshPart[]): string {
   const buildItems: string[] = [];
   let nextObjectId = 2;
 
-  for (const mesh of validMeshes) {
+  for (const mesh of weldedMeshes) {
     const objectId = nextObjectId++;
     const matIndex = ROLE_MATERIAL_INDEX[mesh.role ?? 'tray'];
     parts.push(

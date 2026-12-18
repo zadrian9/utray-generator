@@ -1,5 +1,5 @@
 import opencascade from 'replicad-opencascadejs';
-import { exportSTEP, loadFont, setOC } from 'replicad';
+import { loadFont, setOC } from 'replicad';
 import type { GeneratorConfig } from '../types/config';
 import { buildBrepParts, buildSingleCompoundForStl } from './replicadBuilder';
 import {
@@ -94,13 +94,13 @@ async function exportConfigToBuffer(
     }
 
     let blob: Blob;
+    const compound = buildSingleCompoundForStl(parts);
+    if (parts.length !== 1) {
+      compoundToDelete = compound;
+    }
     if (format === 'step') {
-      blob = exportSTEP(parts);
+      blob = compound.blobSTEP();
     } else {
-      const compound = buildSingleCompoundForStl(parts);
-      if (parts.length !== 1) {
-        compoundToDelete = compound;
-      }
       blob = compound.blobSTL({
         tolerance: 0.05,
         angularTolerance: 0.1,

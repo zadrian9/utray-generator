@@ -10,6 +10,8 @@ export interface DrawerPlannerModalProps {
   config: GeneratorConfig;
   isExporting: boolean;
   cadStatus: string | null;
+  exportError?: string | null;
+  onDismissError?: () => void;
   onLoadSegment: (patch: Partial<GeneratorConfig>, description: string) => void;
   onExportAllZip: (
     format: 'step' | 'stl' | '3mf' | 'scad',
@@ -50,6 +52,8 @@ export const DrawerPlannerModal: React.FC<DrawerPlannerModalProps> = ({
   config,
   isExporting,
   cadStatus,
+  exportError,
+  onDismissError,
   onLoadSegment,
   onExportAllZip,
   onClose,
@@ -322,6 +326,16 @@ export const DrawerPlannerModal: React.FC<DrawerPlannerModalProps> = ({
                   </button>
                 </div>
               </div>
+              {exportError && (
+                <div className="error-banner" style={{ margin: 0 }}>
+                  <span>CAD Export Error: {exportError}</span>
+                  {onDismissError && (
+                    <button type="button" onClick={onDismissError}>
+                      Dismiss
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
