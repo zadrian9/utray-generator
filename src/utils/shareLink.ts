@@ -66,7 +66,14 @@ export function decodeConfigFromHash(
         const val = (parsed.c as Record<string, unknown>)[key];
         const def = DEFAULT_CONFIG[key];
         if (Array.isArray(def)) {
-          if (Array.isArray(val) && val.every((x) => typeof x === 'string')) {
+          if (key === 'customLaneWidthsMm') {
+            if (
+              Array.isArray(val) &&
+              val.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0)
+            ) {
+              (sanitized as Record<string, unknown>)[key] = val;
+            }
+          } else if (Array.isArray(val) && val.every((x) => typeof x === 'string')) {
             (sanitized as Record<string, unknown>)[key] = val;
           }
         } else if (typeof val === typeof def) {

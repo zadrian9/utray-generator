@@ -2,7 +2,7 @@
 
 A browser-based parametric 3D CAD generator for modular Gridfinity **U-channel tooling trays** and **custom dividers**, supporting fractional & whole Gridfinity widths, 14 mm modular divider pitch, curved U-trough bottom corners, open/closed end caps, and angled/stepped label dividers.
 
-Everything runs **100% client-side** in your browser—live 3D WebGL preview via Three.js, exact B-Rep CAD export (`.step` and `.stl`) via OpenCASCADE WebAssembly (`replicad`), and standalone Customizer-ready OpenSCAD (`.scad`) code generation.
+Everything runs **100% client-side** in your browser—live 3D WebGL preview via Three.js, exact B-Rep CAD export (`.step`, `.stl`, and multi-body `.3mf`) via OpenCASCADE WebAssembly (`replicad`), and standalone Customizer-ready OpenSCAD (`.scad`) code generation.
 
 ## Features
 
@@ -15,8 +15,13 @@ Everything runs **100% client-side** in your browser—live 3D WebGL preview via
 - **Modular Profile Lock & Saved Profiles**: Lock mating dimensions (`wallHeight`, `wallThickness`, `innerBottomRadius`, `baseMode`, `floorThickness`, `slotPitch`, `dividerThickness`, `slotClearance`, `slotDepth`, `dividerStyle`, `enableInterlocks`, etc.) while freely changing `Width`, `Length`, `End Caps`, and `Labels` across trays.
 - **100% Local-First Dual Storage & Offline PWA**: Save profiles to **Browser Cache (IndexedDB)** or directly to a **Local Folder** (`.utray.json` files via File System Access API), monitor storage usage, lock browser storage with `navigator.storage.persist()`, and install as an offline-capable PWA (including cached OpenCASCADE `.wasm` for offline STEP/STL export).
 - **Shareable Configuration Links**: Copy a compact `#cfg=...` URL to share your exact tray settings and modular lock state.
-- **Modular Dividers & Batch Label Plates**: Configurable slot pitch (14 mm default), `Stepped Angled Label`, `Flat`, and `Cradle V-Notch` divider styles, plus presets for metric drills, imperial drills, metric taps, and end mills.
-- **Exports**: Download **STEP (`.step`)**, **STL (`.stl`)**, **OpenSCAD (`.scad`)**, or save/load **JSON** presets.
+- **Modular Dividers & 3D Labels**: Configurable slot pitch (14 mm default), full-width flush-height `Stepped Angled Label` with auto-fit offline bold font (`Embossed`, `Debossed`, or `Flush Inlay` 3D text), `Flat`, and `Cradle V-Notch` divider styles, plus presets for metric drills, imperial drills, metric taps, and end mills.
+- **Multi-Lane Parallel U-Channel Blocks**: Configure `1–6` uniform or custom-width parallel lanes inside a single Gridfinity block, with lane-matched dividers in `Assembly` and `Divider Plate` modes.
+- **Stacking Lip & Finger Scoop**: Optional `4.4 mm` stepped Gridfinity stacking lip (in `Gridfinity Standard` mode, omitted on open ends with automatic warnings) and curved thumb finger scoops on closed end walls.
+- **Build-Plate Fit Check & Auto-Split**: Live printer bed overlay (`Bambu A1 Mini`, `Bambu X1/P1`, `Prusa MK4`, `Ender-3`, or `Custom`) with overflow badges and **Split for Build Plate** (load individual segments or export a batch `.zip` of STEP/STL/3MF/SCAD files).
+- **Drawer Layout Calculator & Filament HUD**: Plan `cols × rows` drawer layouts with custom-width filler trays, bed-split modular chains, one-click segment loading, live volume/mass (`cm³` / `g`) estimates, and **Print View** bed contact footprint overlays.
+- **UX & Workspace**: Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), undoable Reset to Defaults, and a collapsible responsive sidebar (`<= 860px` drawer).
+- **Exports**: Download **STEP (`.step`)**, **STL (`.stl`)**, **Multi-Body 3MF (`.3mf` with Tray/Dividers/Labels materials for AMS/MMU slicers)**, **OpenSCAD (`.scad`)**, or save/load **JSON** presets.
 
 ## Local Development
 

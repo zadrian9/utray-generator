@@ -4,11 +4,15 @@ import {
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
+  Download,
   Info,
   Layers,
+  LayoutGrid,
   Lock,
   Magnet,
   Maximize2,
+  Printer,
+  Scissors,
   Sliders,
   Tag,
   Trash2,
@@ -16,19 +20,29 @@ import {
 } from 'lucide-react';
 import {
   LABEL_PRESETS,
+  MATERIAL_PRESETS,
   MODULAR_LOCK_SET,
   MODULAR_MATING_SUMMARY,
+  PRINTER_BED_PRESETS,
   type BaseMode,
   type DividerStyle,
   type EndCapMode,
   type GeneratorConfig,
   type InterlockSides,
   type LabelPreset,
+  type LaneMode,
   type MagnetHoleShape,
+  type PrinterBedPreset,
   type SavedProfile,
   type WidthMode,
 } from '../types/config';
-import { computeDimensions } from '../geometry/dimensions';
+import {
+  computeBedFit,
+  computeDimensions,
+  computeSplitSegments,
+  computeVolumeEstimate,
+  type SplitTraySegment,
+} from '../geometry/dimensions';
 import { StorageFooter } from './StorageFooter';
 import type {
   PersistenceInfo,
@@ -54,6 +68,13 @@ interface ControlPanelProps {
   persistence: PersistenceInfo;
   onRequestPersist: () => void;
   onOpenStorageSettings: () => void;
+  onOpenDrawerPlanner: () => void;
+  onLoadConfig: (patch: Partial<GeneratorConfig>, description?: string) => void;
+  onExportSplitZip: (
+    format: 'step' | 'stl' | '3mf' | 'scad',
+    segments: SplitTraySegment[],
+  ) => void;
+  isExporting?: boolean;
 }
 
 const WIDTH_OPTIONS: Array<{ value: WidthMode; label: string; sub: string }> = [
@@ -67,6 +88,58 @@ const WIDTH_OPTIONS: Array<{ value: WidthMode; label: string; sub: string }> = [
 ];
 
 const PITCH_PRESETS = [7, 10.5, 14, 21];
+
+interface NumericDraftInputProps {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  fallback: number;
+  onCommit: (next: number) => void;
+}
+
+const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
+  value,
+  min,
+  max,
+  step,
+  fallback,
+  onCommit,
+}) => {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      value={draft !== null ? draft : value}
+      onFocus={() => setDraft(String(value))}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw.trim() === '') return;
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed) && parsed > 0 && parsed !== value) {
+          onCommit(parsed);
+        }
+      }}
+      onBlur={() => {
+        const raw = draft ?? String(value);
+        const parsed = Number(raw);
+        const clamped =
+          raw.trim() !== '' && Number.isFinite(parsed)
+            ? Math.max(min, Math.min(max, parsed))
+            : fallback;
+        setDraft(null);
+        if (clamped !== value) {
+          onCommit(clamped);
+        }
+      }}
+    />
+  );
+};
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({
   config,
@@ -86,15 +159,37 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   persistence,
   onRequestPersist,
   onOpenStorageSettings,
+  onOpenDrawerPlanner,
+  onLoadConfig,
+  onExportSplitZip,
+  isExporting = false,
 }) => {
   const dims = computeDimensions(config);
+  const bedFit = computeBedFit(config, dims);
+  const volumeEstimate = computeVolumeEstimate(config, dims);
   const [showMatingInfo, setShowMatingInfo] = useState(false);
+  const [showSplitSegments, setShowSplitSegments] = useState(false);
   const [openSections, setOpenSections] = useState({
     size: true,
     base: true,
     slots: true,
     labels: true,
+    buildPlate: true,
   });
+
+  const canSplitCurrentPart =
+    bedFit.enabled &&
+    (bedFit.overflowsBed || bedFit.needsSplit) &&
+    (config.partMode === 'tray' || config.partMode === 'assembly');
+
+  const splitSegments =
+    showSplitSegments && canSplitCurrentPart
+      ? computeSplitSegments(config, bedFit.bedWidthMm, bedFit.bedDepthMm)
+      : [];
+
+  const matchedMaterialPreset = MATERIAL_PRESETS.find(
+    (m) => Math.abs(m.densityGCm3 - config.materialDensity) < 0.005,
+  );
 
   const isLocked = (key: keyof GeneratorConfig) =>
     modularLocked && MODULAR_LOCK_SET.has(key);
@@ -371,6 +466,142 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </button>
               ))}
             </div>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Parallel Lanes (1–6)</label>
+                <span className="mono">
+                  {dims.laneCount}
+                  {dims.laneCount !== config.laneCount
+                    ? ` (clamped from ${config.laneCount})`
+                    : ''}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={6}
+                step={1}
+                value={config.laneCount}
+                onChange={(e) => {
+                  const nextCount = Number(e.target.value);
+                  if (config.laneMode === 'custom') {
+                    const fallbackW = Number(
+                      Math.max(
+                        6,
+                        (dims.innerWidth - (nextCount - 1) * dims.effectiveLaneDividerThickness) /
+                          nextCount,
+                      ).toFixed(1),
+                    );
+                    const nextCustom = Array.from({ length: nextCount }, (_, idx) =>
+                      config.customLaneWidthsMm[idx] ?? fallbackW,
+                    );
+                    onChange({ laneCount: nextCount, customLaneWidthsMm: nextCustom });
+                  } else {
+                    onChange({ laneCount: nextCount });
+                  }
+                }}
+              />
+            </div>
+
+            {(config.laneCount > 1 || dims.laneCount > 1) && (
+              <div className="sub-controls">
+                <div className="field-row">
+                  <label>Lane Distribution</label>
+                  <div className="seg-control">
+                    <button
+                      type="button"
+                      className={config.laneMode === 'uniform' ? 'active' : ''}
+                      onClick={() => onChange({ laneMode: 'uniform' as LaneMode })}
+                    >
+                      Uniform
+                    </button>
+                    <button
+                      type="button"
+                      className={config.laneMode === 'custom' ? 'active' : ''}
+                      onClick={() => {
+                        const initialWidths =
+                          config.customLaneWidthsMm.length === dims.laneCount
+                            ? config.customLaneWidthsMm
+                            : dims.lanes.map((l) => Number(l.innerWidth.toFixed(1)));
+                        onChange({
+                          laneMode: 'custom' as LaneMode,
+                          customLaneWidthsMm: initialWidths,
+                        });
+                      }}
+                    >
+                      Custom
+                    </button>
+                  </div>
+                </div>
+
+                {config.laneMode === 'custom' && (
+                  <>
+                    <label className="field-label">
+                      Custom Lane Widths (mm · scaled to fit {dims.outerWidth.toFixed(1)}mm)
+                    </label>
+                    <div className="lane-widths-grid">
+                      {Array.from({ length: dims.laneCount }, (_, idx) => {
+                        const currentVal =
+                          config.customLaneWidthsMm[idx] ??
+                          Number((dims.lanes[idx]?.innerWidth ?? 12).toFixed(1));
+                        return (
+                          <div key={idx} className="lane-width-item">
+                            <span>L{idx + 1}</span>
+                            <NumericDraftInput
+                              min={4}
+                              max={200}
+                              step={0.5}
+                              value={currentVal}
+                              fallback={12}
+                              onCommit={(parsed) => {
+                                const nextWidths = Array.from(
+                                  { length: dims.laneCount },
+                                  (__, j) =>
+                                    j === idx
+                                      ? parsed
+                                      : config.customLaneWidthsMm[j] ??
+                                        Number(
+                                          (dims.lanes[j]?.innerWidth ?? 12).toFixed(1),
+                                        ),
+                                );
+                                onChange({ customLaneWidthsMm: nextWidths });
+                              }}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                <div
+                  className={`slider-row ${
+                    isLocked('laneDividerThickness') ? 'is-locked' : ''
+                  }`}
+                >
+                  <div className="slider-head">
+                    <label>
+                      Partition Wall {isLocked('laneDividerThickness') && '🔒'}
+                    </label>
+                    <span className="mono">
+                      {config.laneDividerThickness.toFixed(1)} mm
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.2}
+                    max={6.0}
+                    step={0.2}
+                    disabled={isLocked('laneDividerThickness')}
+                    value={config.laneDividerThickness}
+                    onChange={(e) =>
+                      onChange({ laneDividerThickness: Number(e.target.value) })
+                    }
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -559,6 +790,73 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 </select>
               </div>
             )}
+
+            <label
+              className={`checkbox-row ${
+                isLocked('enableStackingLip') ||
+                config.baseMode !== 'gridfinity-standard'
+                  ? 'is-locked'
+                  : ''
+              }`}
+              title={
+                config.baseMode !== 'gridfinity-standard'
+                  ? 'Stacking lip is only available in Gridfinity Standard mode'
+                  : isLocked('enableStackingLip')
+                    ? 'Locked by Modular Profile'
+                    : 'Add standard 4.4mm stepped Gridfinity stacking lip above tray wall'
+              }
+            >
+              <input
+                type="checkbox"
+                disabled={
+                  isLocked('enableStackingLip') ||
+                  config.baseMode !== 'gridfinity-standard'
+                }
+                checked={config.enableStackingLip && config.baseMode === 'gridfinity-standard'}
+                onChange={(e) => onChange({ enableStackingLip: e.target.checked })}
+              />
+              <span>
+                Gridfinity Stacking Lip (+4.4mm){' '}
+                {isLocked('enableStackingLip') && '🔒'}
+              </span>
+            </label>
+
+            <label
+              className="checkbox-row"
+              title="Carve semicircular thumb cutout in closed end walls (Front / Back / Both)"
+            >
+              <input
+                type="checkbox"
+                checked={config.enableFingerScoop}
+                onChange={(e) => onChange({ enableFingerScoop: e.target.checked })}
+              />
+              <span>Finger Scoop (Closed Ends)</span>
+            </label>
+
+            {config.enableFingerScoop && (
+              <div className="sub-controls">
+                <div className="slider-row">
+                  <div className="slider-head">
+                    <label>Scoop Radius</label>
+                    <span className="mono">
+                      {config.scoopRadius.toFixed(1)} mm
+                      {dims.fingerScoopEnabled &&
+                      Math.abs(dims.scoopRadius - config.scoopRadius) > 0.1
+                        ? ` (clamped ${dims.scoopRadius.toFixed(1)}mm)`
+                        : ''}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6.0}
+                    max={24.0}
+                    step={0.5}
+                    value={config.scoopRadius}
+                    onChange={(e) => onChange({ scoopRadius: Number(e.target.value) })}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -637,20 +935,29 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                     onChange={(e) => onChange({ labelAngleDeg: Number(e.target.value) })}
                   />
                 </div>
-                <div className={`slider-row ${isLocked('labelTabWidth') ? 'is-locked' : ''}`}>
-                  <div className="slider-head">
-                    <label>Label Tab Width {isLocked('labelTabWidth') && '🔒'}</label>
-                    <span className="mono">{config.labelTabWidth.toFixed(1)} mm</span>
+                <div className={`slider-row ${isLocked('labelReliefMode') ? 'is-locked' : ''}`}>
+                  <span className="field-label">
+                    Label Relief Mode {isLocked('labelReliefMode') && '🔒'}
+                  </span>
+                  <div className="seg-control three-col">
+                    {(
+                      [
+                        { id: 'embossed', label: 'Embossed' },
+                        { id: 'debossed', label: 'Debossed' },
+                        { id: 'flush-inlay', label: 'Flush Inlay' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={isLocked('labelReliefMode')}
+                        className={config.labelReliefMode === m.id ? 'active' : ''}
+                        onClick={() => onChange({ labelReliefMode: m.id })}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
-                  <input
-                    type="range"
-                    min={6}
-                    max={20}
-                    step={0.5}
-                    disabled={isLocked('labelTabWidth')}
-                    value={config.labelTabWidth}
-                    onChange={(e) => onChange({ labelTabWidth: Number(e.target.value) })}
-                  />
                 </div>
               </>
             )}
@@ -741,6 +1048,273 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                 value={config.plateColumns}
                 onChange={(e) => onChange({ plateColumns: Number(e.target.value) })}
               />
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 5: Build Plate, Split & Filament */}
+      <section className="panel-section">
+        <button
+          type="button"
+          className="section-header"
+          onClick={() => toggle('buildPlate')}
+        >
+          <span className="section-title">
+            <Printer size={14} /> Build Plate, Split & Filament
+          </span>
+          {openSections.buildPlate ? (
+            <ChevronDown size={14} />
+          ) : (
+            <ChevronRight size={14} />
+          )}
+        </button>
+
+        {openSections.buildPlate && (
+          <div className="section-body">
+            <div className="field-row">
+              <label>Printer Bed Preset</label>
+              <select
+                value={config.printerBedPreset}
+                onChange={(e) => {
+                  const preset = e.target.value as PrinterBedPreset;
+                  const spec = PRINTER_BED_PRESETS[preset];
+                  if (preset !== 'none' && preset !== 'custom') {
+                    onChange({
+                      printerBedPreset: preset,
+                      bedWidthMm: spec.widthMm,
+                      bedDepthMm: spec.depthMm,
+                    });
+                  } else {
+                    onChange({ printerBedPreset: preset });
+                  }
+                }}
+              >
+                {Object.values(PRINTER_BED_PRESETS).map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {config.printerBedPreset === 'custom' && (
+              <div className="lane-widths-grid">
+                <div className="lane-width-item">
+                  <span>W (mm)</span>
+                  <NumericDraftInput
+                    min={40}
+                    max={600}
+                    step={5}
+                    value={config.bedWidthMm}
+                    fallback={220}
+                    onCommit={(next) => onChange({ bedWidthMm: next })}
+                  />
+                </div>
+                <div className="lane-width-item">
+                  <span>D (mm)</span>
+                  <NumericDraftInput
+                    min={40}
+                    max={600}
+                    step={5}
+                    value={config.bedDepthMm}
+                    fallback={220}
+                    onCommit={(next) => onChange({ bedDepthMm: next })}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`bed-status-card ${
+                !bedFit.enabled
+                  ? 'neutral'
+                  : bedFit.fitsDirect
+                    ? 'ok'
+                    : bedFit.fitsRotated
+                      ? 'warn'
+                      : 'danger'
+              }`}
+            >
+              <div className="bed-status-title">
+                {!bedFit.enabled && (
+                  <span>
+                    Footprint: {bedFit.partWidthMm.toFixed(1)} ×{' '}
+                    {bedFit.partDepthMm.toFixed(1)} mm (Bed check off)
+                  </span>
+                )}
+                {bedFit.enabled && bedFit.fitsDirect && (
+                  <span>
+                    Fits {bedFit.bedWidthMm}×{bedFit.bedDepthMm}mm bed · Margin{' '}
+                    {bedFit.marginXMm.toFixed(1)}×{bedFit.marginYMm.toFixed(1)}mm
+                  </span>
+                )}
+                {bedFit.enabled && !bedFit.fitsDirect && bedFit.fitsRotated && (
+                  <span>
+                    Rotate 90° to fit {bedFit.bedWidthMm}×{bedFit.bedDepthMm}mm bed (
+                    {bedFit.partWidthMm.toFixed(1)}×{bedFit.partDepthMm.toFixed(1)}mm)
+                  </span>
+                )}
+                {bedFit.enabled && bedFit.needsSplit && (
+                  <span>
+                    Exceeds {bedFit.bedWidthMm}×{bedFit.bedDepthMm}mm bed (
+                    {bedFit.partWidthMm.toFixed(1)}×{bedFit.partDepthMm.toFixed(1)}mm)
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {canSplitCurrentPart && (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setShowSplitSegments((v) => !v)}
+                >
+                  <Scissors size={14} />
+                  {showSplitSegments
+                    ? 'Hide Split Segments'
+                    : 'Split for Build Plate'}
+                </button>
+
+                {showSplitSegments && (
+                  <div className="split-segments-card">
+                    <div className="split-segments-head">
+                      <span>
+                        {splitSegments.length} printable segment
+                        {splitSegments.length === 1 ? '' : 's'}
+                      </span>
+                    </div>
+                    {splitSegments.map((seg) => (
+                      <div key={seg.index} className="split-seg-row">
+                        <div className="split-seg-info">
+                          <strong>{seg.label}</strong>
+                          <span className="mono">
+                            {seg.lengthUnits !== null
+                              ? `${seg.lengthUnits}U (${seg.lengthMm.toFixed(1)}mm)`
+                              : `${seg.lengthMm.toFixed(1)}mm`}
+                            {seg.laneSlice
+                              ? ` · Lanes ${seg.laneSlice.startLane + 1}–${
+                                  seg.laneSlice.endLane + 1
+                                }`
+                              : ''}
+                          </span>
+                        </div>
+                        <span
+                          className={`hud-badge ${seg.fitsBed ? 'ok' : 'danger'}`}
+                        >
+                          {seg.fitsBed ? 'Fits' : 'Tight'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() =>
+                            onLoadConfig(seg.config, `Loaded ${seg.label}`)
+                          }
+                        >
+                          Load
+                        </button>
+                      </div>
+                    ))}
+                    <div className="split-zip-actions">
+                      <span className="field-label">Export All (.zip):</span>
+                      <div className="split-zip-btns">
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={isExporting}
+                          onClick={() => onExportSplitZip('stl', splitSegments)}
+                        >
+                          <Download size={12} /> STL
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={isExporting}
+                          onClick={() => onExportSplitZip('3mf', splitSegments)}
+                        >
+                          <Download size={12} /> 3MF
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={isExporting}
+                          onClick={() => onExportSplitZip('step', splitSegments)}
+                        >
+                          <Download size={12} /> STEP
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => onExportSplitZip('scad', splitSegments)}
+                        >
+                          <Download size={12} /> SCAD
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              className="btn-planner"
+              onClick={onOpenDrawerPlanner}
+            >
+              <LayoutGrid size={14} /> Open Drawer Layout Planner
+            </button>
+
+            <div className="slider-row">
+              <div className="slider-head">
+                <label>Infill % (Estimate)</label>
+                <span className="mono">{config.infillPercent}%</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                step={5}
+                value={config.infillPercent}
+                onChange={(e) => onChange({ infillPercent: Number(e.target.value) })}
+              />
+            </div>
+
+            <div className="field-row">
+              <label>Material</label>
+              <select
+                value={matchedMaterialPreset?.id ?? 'custom'}
+                onChange={(e) => {
+                  const found = MATERIAL_PRESETS.find((m) => m.id === e.target.value);
+                  if (found) {
+                    onChange({ materialDensity: found.densityGCm3 });
+                  }
+                }}
+              >
+                {MATERIAL_PRESETS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.densityGCm3.toFixed(2)} g/cm³)
+                  </option>
+                ))}
+                <option value="custom">Custom Density</option>
+              </select>
+            </div>
+
+            <div className="field-row">
+              <label>Density (g/cm³)</label>
+              <NumericDraftInput
+                min={0.5}
+                max={3.0}
+                step={0.01}
+                value={config.materialDensity}
+                fallback={1.24}
+                onCommit={(next) => onChange({ materialDensity: next })}
+              />
+            </div>
+
+            <div className="filament-summary mono">
+              Est. {volumeEstimate.volumeCm3.toFixed(1)} cm³ ·{' '}
+              {volumeEstimate.massGrams.toFixed(1)} g
             </div>
           </div>
         )}

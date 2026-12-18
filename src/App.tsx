@@ -6,6 +6,11 @@ import {
   Layers,
   LayoutGrid,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Redo2,
+  RotateCcw,
+  Undo2,
 } from 'lucide-react';
 import {
   APP_PRESETS,
@@ -16,6 +21,8 @@ import {
   type SavedProfile,
 } from './types/config';
 import { generateOpenSCAD } from './geometry/openscadGenerator';
+import type { SplitTraySegment } from './geometry/dimensions';
+import { buildStoreZip, type ZipEntry } from './geometry/threemfExporter';
 import type { CadWorkerRequest, CadWorkerResponse } from './geometry/cad.worker';
 import CadWorker from './geometry/cad.worker?worker';
 import { ControlPanel } from './components/ControlPanel';
@@ -23,6 +30,7 @@ import { Viewport3D } from './components/Viewport3D';
 import { ExportBar } from './components/ExportBar';
 import { OpenScadModal } from './components/OpenScadModal';
 import { StorageModal, type BackupPayload } from './components/StorageModal';
+import { DrawerPlannerModal } from './components/DrawerPlannerModal';
 import {
   clearBrowserCacheOnly,
   deleteProfile,
@@ -119,6 +127,7 @@ export function App() {
     persisted: false,
   });
   const [showStorageModal, setShowStorageModal] = useState(false);
+  const [showDrawerPlanner, setShowDrawerPlanner] = useState(false);
 
   // PWA install prompt
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
@@ -129,6 +138,20 @@ export function App() {
   const pendingExportNameRef = useRef<string>('slotbit_model');
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<SavedProfile | null>(null);
+  const undoStackRef = useRef<GeneratorConfig[]>([]);
+  const redoStackRef = useRef<GeneratorConfig[]>([]);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 860 : true,
+  );
+
+  const pushHistory = useCallback((prevCfg: GeneratorConfig) => {
+    undoStackRef.current = [...undoStackRef.current.slice(-49), prevCfg];
+    redoStackRef.current = [];
+    setCanUndo(true);
+    setCanRedo(false);
+  }, []);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -158,11 +181,20 @@ export function App() {
       } else if (msg.type === 'DONE') {
         setIsExporting(false);
         setCadStatus(null);
-        const ext = msg.format;
-        const mime =
-          msg.format === 'step' ? 'application/step' : 'application/octet-stream';
-        const blob = new Blob([msg.buffer], { type: mime });
-        downloadBlob(blob, `${pendingExportNameRef.current}.${ext}`);
+        if (msg.isZip) {
+          const blob = new Blob([msg.buffer], { type: 'application/zip' });
+          downloadBlob(blob, `${pendingExportNameRef.current}_segments.zip`);
+        } else {
+          const ext = msg.format;
+          const mime =
+            msg.format === 'step'
+              ? 'application/step'
+              : msg.format === '3mf'
+                ? 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml'
+                : 'application/octet-stream';
+          const blob = new Blob([msg.buffer], { type: mime });
+          downloadBlob(blob, `${pendingExportNameRef.current}.${ext}`);
+        }
       } else if (msg.type === 'ERROR') {
         setIsExporting(false);
         setCadStatus(null);
@@ -333,12 +365,14 @@ export function App() {
           if (modularLocked && MODULAR_LOCK_SET.has(k)) continue;
           (filtered as Record<string, unknown>)[k] = v;
         }
+        if (Object.keys(filtered).length === 0) return prev;
+        pushHistory(prev);
         const next = { ...prev, ...filtered };
         scheduleProfileAutosave(next, modularLocked);
         return next;
       });
     },
-    [modularLocked, scheduleProfileAutosave],
+    [modularLocked, pushHistory, scheduleProfileAutosave],
   );
 
   const applyPreset = (presetId: string) => {
@@ -348,11 +382,69 @@ export function App() {
     if (modularLocked) {
       updateConfig(found.patch);
     } else {
+      pushHistory(config);
       const next = { ...config, ...found.patch };
       setConfig(next);
       scheduleProfileAutosave(next, modularLocked);
     }
   };
+
+  const handleUndo = useCallback(() => {
+    if (undoStackRef.current.length === 0) return;
+    const prevCfg = undoStackRef.current[undoStackRef.current.length - 1];
+    undoStackRef.current = undoStackRef.current.slice(0, -1);
+    setConfig((curr) => {
+      redoStackRef.current = [...redoStackRef.current.slice(-49), curr];
+      setCanUndo(undoStackRef.current.length > 0);
+      setCanRedo(true);
+      scheduleProfileAutosave(prevCfg, modularLocked);
+      return prevCfg;
+    });
+  }, [modularLocked, scheduleProfileAutosave]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStackRef.current.length === 0) return;
+    const nextCfg = redoStackRef.current[redoStackRef.current.length - 1];
+    redoStackRef.current = redoStackRef.current.slice(0, -1);
+    setConfig((curr) => {
+      undoStackRef.current = [...undoStackRef.current.slice(-49), curr];
+      setCanUndo(true);
+      setCanRedo(redoStackRef.current.length > 0);
+      scheduleProfileAutosave(nextCfg, modularLocked);
+      return nextCfg;
+    });
+  }, [modularLocked, scheduleProfileAutosave]);
+
+  const handleResetDefaults = useCallback(() => {
+    setActivePresetId('custom');
+    setConfig((prev) => {
+      pushHistory(prev);
+      const next = { ...DEFAULT_CONFIG };
+      scheduleProfileAutosave(next, modularLocked);
+      return next;
+    });
+    showToast('Reset to default configuration (Ctrl+Z to undo).');
+  }, [modularLocked, pushHistory, scheduleProfileAutosave, showToast]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const handleToggleModularLock = () => {
     const nextLocked = !modularLocked;
@@ -425,7 +517,7 @@ export function App() {
     showToast('Profile deleted.');
   };
 
-  const baseFilename = () => {
+  const baseFilename = useCallback(() => {
     const wTag =
       config.widthMode === 'custom'
         ? `${config.customWidthMm}mm`
@@ -435,9 +527,147 @@ export function App() {
         ? `${config.lengthUnits}U`
         : `${config.customLengthMm}mm`;
     return `utray_${config.partMode}_${wTag}x${lTag}`;
-  };
+  }, [config.customLengthMm, config.customWidthMm, config.lengthMode, config.lengthUnits, config.partMode, config.widthMode]);
 
-  const triggerCadExport = (format: 'step' | 'stl') => {
+  const handleLoadSegment = useCallback(
+    (patch: Partial<GeneratorConfig>, description = 'Loaded segment') => {
+      setActivePresetId('custom');
+      const overrodeLocked =
+        modularLocked &&
+        Object.entries(patch).some(
+          ([k, v]) =>
+            MODULAR_LOCK_SET.has(k) &&
+            v !== undefined &&
+            config[k as keyof GeneratorConfig] !== v,
+        );
+      pushHistory(config);
+      const next = { ...config, ...patch };
+      setConfig(next);
+      scheduleProfileAutosave(next, modularLocked);
+      showToast(
+        overrodeLocked
+          ? `${description} (applied segment overrides while Modular Lock is active).`
+          : `${description}.`,
+      );
+    },
+    [config, modularLocked, pushHistory, scheduleProfileAutosave, showToast],
+  );
+
+  const handleExportSplitZip = useCallback(
+    (format: 'step' | 'stl' | '3mf' | 'scad', segments: SplitTraySegment[]) => {
+      if (!segments || segments.length === 0) return;
+      const baseName = baseFilename();
+
+      if (format === 'scad') {
+        const encoder = new TextEncoder();
+        const usedNames = new Set<string>();
+        const entries: ZipEntry[] = segments.map((seg, i) => {
+          const sanitized =
+            seg.label
+              .replace(/[^a-zA-Z0-9._-]+/g, '_')
+              .replace(/^_+|_+$/g, '') || `segment_${i + 1}`;
+          let entryName = `${sanitized}.scad`;
+          if (usedNames.has(entryName)) {
+            entryName = `${sanitized}_${i + 1}.scad`;
+          }
+          usedNames.add(entryName);
+          return {
+            name: entryName,
+            data: encoder.encode(generateOpenSCAD(seg.config)),
+          };
+        });
+        const zipBuffer = buildStoreZip(entries);
+        downloadBlob(
+          new Blob([zipBuffer], { type: 'application/zip' }),
+          `${baseName}_segments_scad.zip`,
+        );
+        showToast(`Exported ${entries.length} OpenSCAD segment(s) to ZIP.`);
+        return;
+      }
+
+      if (!workerRef.current || isExporting) return;
+      setExportError(null);
+      setIsExporting(true);
+      setCadStatus(
+        `Starting batch ${format.toUpperCase()} export (${segments.length} segments)...`,
+      );
+      pendingExportNameRef.current = baseName;
+      const req: CadWorkerRequest = {
+        id: `${Date.now()}`,
+        format,
+        config,
+        batchSegments: segments.map((seg, i) => ({
+          name: seg.label || `segment_${i + 1}`,
+          config: seg.config,
+        })),
+      };
+      workerRef.current.postMessage(req);
+    },
+    [baseFilename, config, isExporting, showToast],
+  );
+
+  const handleExportDrawerZip = useCallback(
+    (
+      format: 'step' | 'stl' | '3mf' | 'scad',
+      items: Array<{ name: string; config: GeneratorConfig }>,
+      summaryText: string,
+      zipBaseName: string,
+    ) => {
+      if (!items || items.length === 0) return;
+
+      if (format === 'scad') {
+        const encoder = new TextEncoder();
+        const usedNames = new Set<string>();
+        const entries: ZipEntry[] = items.map((item, i) => {
+          const sanitized =
+            item.name
+              .replace(/[^a-zA-Z0-9._-]+/g, '_')
+              .replace(/^_+|_+$/g, '') || `piece_${i + 1}`;
+          let entryName = `${sanitized}.scad`;
+          if (usedNames.has(entryName)) {
+            entryName = `${sanitized}_${i + 1}.scad`;
+          }
+          usedNames.add(entryName);
+          return {
+            name: entryName,
+            data: encoder.encode(generateOpenSCAD(item.config)),
+          };
+        });
+        entries.push({
+          name: 'DRAWER_LAYOUT_SUMMARY.txt',
+          data: encoder.encode(summaryText),
+        });
+        const zipBuffer = buildStoreZip(entries);
+        downloadBlob(
+          new Blob([zipBuffer], { type: 'application/zip' }),
+          `${zipBaseName}_scad.zip`,
+        );
+        showToast(`Exported ${items.length} drawer piece(s) (.scad) to ZIP.`);
+        return;
+      }
+
+      if (!workerRef.current || isExporting) return;
+      setExportError(null);
+      setIsExporting(true);
+      setCadStatus(
+        `Starting drawer ${format.toUpperCase()} ZIP export (${items.length} pieces)...`,
+      );
+      pendingExportNameRef.current = zipBaseName;
+      const req: CadWorkerRequest = {
+        id: `${Date.now()}`,
+        format,
+        config,
+        batchSegments: items,
+        extraFiles: [
+          { name: 'DRAWER_LAYOUT_SUMMARY.txt', content: summaryText },
+        ],
+      };
+      workerRef.current.postMessage(req);
+    },
+    [config, isExporting, showToast],
+  );
+
+  const triggerCadExport = (format: 'step' | 'stl' | '3mf') => {
     if (!workerRef.current || isExporting) return;
     setExportError(null);
     setIsExporting(true);
@@ -609,6 +839,15 @@ export function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
+          <button
+            type="button"
+            className="sidebar-toggle"
+            onClick={() => setSidebarOpen((o) => !o)}
+            title={sidebarOpen ? 'Hide parameters sidebar' : 'Show parameters sidebar'}
+            aria-label={sidebarOpen ? 'Hide parameters sidebar' : 'Show parameters sidebar'}
+          >
+            {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+          </button>
           <div className="brand-icon" aria-hidden="true">
             <svg viewBox="0 0 64 64" width="34" height="34" fill="none">
               <rect width="64" height="64" rx="14" fill="#0b0f17" />
@@ -666,6 +905,38 @@ export function App() {
             <Download size={14} /> Install App
           </button>
 
+          <div className="icon-btn-group">
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={!canUndo}
+              onClick={handleUndo}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={!canRedo}
+              onClick={handleRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+            >
+              <Redo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={handleResetDefaults}
+              title="Reset to Defaults"
+              aria-label="Reset to Defaults"
+            >
+              <RotateCcw size={14} />
+            </button>
+          </div>
+
           <div className="preset-picker">
             <label htmlFor="preset-select">Preset:</label>
             <select
@@ -717,25 +988,31 @@ export function App() {
       )}
 
       <main className="workspace">
-        <ControlPanel
-          config={config}
-          onChange={updateConfig}
-          modularLocked={modularLocked}
-          onToggleModularLock={handleToggleModularLock}
-          profiles={profiles}
-          activeProfileId={activeProfileId}
-          onSelectProfile={handleSelectProfile}
-          onSaveProfile={handleSaveProfile}
-          onDeleteProfile={handleDeleteProfile}
-          storageMode={storageMode}
-          folderName={folderName}
-          saveState={saveState}
-          storageEstimate={storageEstimate}
-          currentProfileBytes={currentProfileBytes}
-          persistence={persistence}
-          onRequestPersist={handleRequestPersist}
-          onOpenStorageSettings={() => setShowStorageModal(true)}
-        />
+        <div className={`sidebar-shell ${sidebarOpen ? '' : 'is-collapsed'}`}>
+          <ControlPanel
+            config={config}
+            onChange={updateConfig}
+            modularLocked={modularLocked}
+            onToggleModularLock={handleToggleModularLock}
+            profiles={profiles}
+            activeProfileId={activeProfileId}
+            onSelectProfile={handleSelectProfile}
+            onSaveProfile={handleSaveProfile}
+            onDeleteProfile={handleDeleteProfile}
+            storageMode={storageMode}
+            folderName={folderName}
+            saveState={saveState}
+            storageEstimate={storageEstimate}
+            currentProfileBytes={currentProfileBytes}
+            persistence={persistence}
+            onRequestPersist={handleRequestPersist}
+            onOpenStorageSettings={() => setShowStorageModal(true)}
+            onOpenDrawerPlanner={() => setShowDrawerPlanner(true)}
+            onLoadConfig={handleLoadSegment}
+            onExportSplitZip={handleExportSplitZip}
+            isExporting={isExporting}
+          />
+        </div>
         <section className="viewport-area">
           <Viewport3D config={config} />
           <ExportBar
@@ -744,11 +1021,13 @@ export function App() {
             isExporting={isExporting}
             onExportStep={() => triggerCadExport('step')}
             onExportStl={() => triggerCadExport('stl')}
+            onExport3mf={() => triggerCadExport('3mf')}
             onExportScad={handleExportScad}
             onPreviewScad={() => setScadModalCode(generateOpenSCAD(config))}
             onSavePreset={handleSaveJson}
             onLoadPreset={handleLoadJson}
             onShareLink={handleShareLink}
+            onOpenDrawerPlanner={() => setShowDrawerPlanner(true)}
           />
         </section>
       </main>
@@ -774,6 +1053,17 @@ export function App() {
           onExportBackup={handleExportBackup}
           onImportBackup={handleImportBackup}
           onClearBrowserCache={handleClearBrowserCache}
+        />
+      )}
+
+      {showDrawerPlanner && (
+        <DrawerPlannerModal
+          config={config}
+          isExporting={isExporting}
+          cadStatus={cadStatus}
+          onLoadSegment={handleLoadSegment}
+          onExportAllZip={handleExportDrawerZip}
+          onClose={() => setShowDrawerPlanner(false)}
         />
       )}
     </div>

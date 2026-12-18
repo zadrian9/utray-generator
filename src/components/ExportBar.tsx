@@ -4,6 +4,7 @@ import {
   Download,
   FileCode2,
   FolderOpen,
+  LayoutGrid,
   Loader2,
   Save,
   Share2,
@@ -16,11 +17,13 @@ interface ExportBarProps {
   isExporting: boolean;
   onExportStep: () => void;
   onExportStl: () => void;
+  onExport3mf: () => void;
   onExportScad: () => void;
   onPreviewScad: () => void;
   onSavePreset: () => void;
   onLoadPreset: (file: File) => void;
   onShareLink: () => void;
+  onOpenDrawerPlanner: () => void;
 }
 
 export const ExportBar: React.FC<ExportBarProps> = ({
@@ -29,11 +32,13 @@ export const ExportBar: React.FC<ExportBarProps> = ({
   isExporting,
   onExportStep,
   onExportStl,
+  onExport3mf,
   onExportScad,
   onPreviewScad,
   onSavePreset,
   onLoadPreset,
   onShareLink,
+  onOpenDrawerPlanner,
 }) => {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
@@ -53,6 +58,14 @@ export const ExportBar: React.FC<ExportBarProps> = ({
       </div>
 
       <div className="export-actions">
+        <button
+          type="button"
+          className="btn-secondary"
+          onClick={onOpenDrawerPlanner}
+          title="Open Drawer Layout Planner (W × D mm → Gridfinity tray chains)"
+        >
+          <LayoutGrid size={14} /> Drawer Plan
+        </button>
         <button
           type="button"
           className="btn-secondary"
@@ -115,6 +128,15 @@ export const ExportBar: React.FC<ExportBarProps> = ({
           title="Generate & Download Binary STL Mesh"
         >
           <Download size={14} /> Export STL
+        </button>
+        <button
+          type="button"
+          className="btn-primary"
+          disabled={isExporting}
+          onClick={onExport3mf}
+          title="Generate & Download Multi-Body 3MF (AMS/MMU Colors)"
+        >
+          <Download size={14} /> Export 3MF
         </button>
         <button
           type="button"

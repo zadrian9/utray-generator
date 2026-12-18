@@ -2,22 +2,33 @@ import {
   draw,
   drawCircle,
   drawRoundedRectangle,
+  drawText,
   makeCompound,
   type Shape3D,
   type Sketch,
 } from 'replicad';
 import type { GeneratorConfig } from '../types/config';
 import {
+  computeAutoFitFontSize,
   computeDimensions,
+  computeDividerPlateLayout,
   DOVETAIL_DEPTH,
   DOVETAIL_HEAD_W,
   DOVETAIL_NECK_W,
+  DOVETAIL_WALL_ALLOWANCE,
   GRIDFINITY_FOOT_CHAMFER_BOT,
   GRIDFINITY_FOOT_HEIGHT,
   GRIDFINITY_FOOT_INSET,
   GRIDFINITY_FOOT_VERTICAL,
+  STACKING_LIP_HEIGHT,
+  STACKING_LIP_INSET_BOT,
+  STACKING_LIP_INSET_MID,
+  STACKING_LIP_INSET_TOP,
+  STACKING_LIP_TIER1_H,
+  STACKING_LIP_TIER2_H,
   type ComputedDimensions,
   type FootCell,
+  type LaneSpec,
 } from './dimensions';
 
 function replaceShape(prev: Shape3D, next: Shape3D): Shape3D {
@@ -29,14 +40,6 @@ function replaceShape(prev: Shape3D, next: Shape3D): Shape3D {
     }
   }
   return next;
-}
-
-function deleteSketch(s: Sketch): void {
-  try {
-    (s as unknown as { delete?: () => void }).delete?.();
-  } catch {
-    // ignore
-  }
 }
 
 function buildFootCellBrep(cell: FootCell): Shape3D {
@@ -63,10 +66,6 @@ function buildFootCellBrep(cell: FootCell): Shape3D {
   ) as Sketch;
 
   const foot = s0.loftWith([s1, s2, s3], { ruled: true });
-  deleteSketch(s0);
-  deleteSketch(s1);
-  deleteSketch(s2);
-  deleteSketch(s3);
   return replaceShape(foot, foot.translate(cell.cx, cell.cy, 0) as Shape3D);
 }
 
@@ -170,8 +169,6 @@ export function buildTrayBrep(
         upperCornerR,
       ).sketchOnPlane('XY', rBot + 0.05) as Sketch;
       const bevel = s0.loftWith(s1, { ruled: true });
-      deleteSketch(s0);
-      deleteSketch(s1);
 
       const upper = drawRoundedRectangle(
         dims.outerWidth,
@@ -236,97 +233,105 @@ export function buildTrayBrep(
     }
   }
 
-  const useUTrough = dims.effectiveInnerBottomRadius > 0.2;
   const cutYStart = dims.hasFrontCap ? dims.cavityYStart : dims.cavityYStart - 1.0;
   const cutYEnd = dims.hasBackCap ? dims.cavityYEnd : dims.cavityYEnd + 1.0;
   const cutYLen = cutYEnd - cutYStart;
   const cutYMid = (cutYStart + cutYEnd) / 2;
 
-  if (useUTrough) {
-    // Cut curved U-trough interior cavity
-    const rawTrough = makeUTroughCutter(
-      dims.innerWidth,
-      dims.troughBottomZ,
-      dims.outerHeight + 1.0,
-      dims.effectiveInnerBottomRadius,
-      cutYLen,
-    );
-    const troughCut = replaceShape(
-      rawTrough,
-      rawTrough.translate(0, cutYMid, 0) as Shape3D,
-    );
-    body = replaceShape(body, body.cut(troughCut));
-    troughCut.delete();
+  const halfSw = dims.slotWidth / 2;
+  const uGrooveSlots = dims.slotPositionsY.filter(
+    (y) => y - halfSw > dims.cavityYStart + 0.3 && y + halfSw < dims.cavityYEnd - 0.3,
+  );
 
-    // Cut continuous curved U-grooves for dividers
-    if (dims.slotPositionsY.length > 0) {
-      const halfSw = dims.slotWidth / 2;
-      const slots = dims.slotPositionsY.filter(
-        (y) => y - halfSw > dims.cavityYStart + 0.3 && y + halfSw < dims.cavityYEnd - 0.3,
+  // Cut each lane's U-trough (or flat pocket + wall slots) and divider grooves
+  for (const lane of dims.lanes) {
+    const cx = lane.centerX;
+    const laneW = lane.innerWidth;
+    const laneR = lane.effectiveInnerBottomRadius;
+    const laneSlotDepth = lane.effectiveSlotDepth;
+    const useUTrough = laneR > 0.2;
+
+    if (useUTrough) {
+      // Cut curved U-trough interior cavity
+      const rawTrough = makeUTroughCutter(
+        laneW,
+        dims.troughBottomZ,
+        dims.outerHeight + 1.0,
+        laneR,
+        cutYLen,
       );
-      for (const sy of slots) {
+      const troughCut = replaceShape(
+        rawTrough,
+        rawTrough.translate(cx, cutYMid, 0) as Shape3D,
+      );
+      body = replaceShape(body, body.cut(troughCut));
+      troughCut.delete();
+
+      // Cut continuous curved U-grooves for dividers
+      for (const sy of uGrooveSlots) {
         const rawGroove = makeUTroughCutter(
-          dims.innerWidth + 2 * dims.effectiveSlotDepth,
+          laneW + 2 * laneSlotDepth,
           dims.troughBottomZ - dims.bottomSlotDepth,
           dims.outerHeight + 1.0,
-          dims.effectiveInnerBottomRadius + dims.effectiveSlotDepth,
+          laneR + laneSlotDepth,
           dims.slotWidth,
         );
         const grooveCut = replaceShape(
           rawGroove,
-          rawGroove.translate(0, sy, 0) as Shape3D,
+          rawGroove.translate(cx, sy, 0) as Shape3D,
         );
         body = replaceShape(body, body.cut(grooveCut));
         grooveCut.delete();
       }
-    }
-  } else {
-    // Cut main interior pocket (oversized +1mm at top and any open ends)
-    const pocketBaseZ = isGridfinity
-      ? Math.max(dims.floorZ, GRIDFINITY_FOOT_HEIGHT)
-      : dims.floorZ;
-    const pocketR =
-      dims.hasFrontCap && dims.hasBackCap ? dims.innerCornerRadius : 0.1;
+    } else {
+      // Cut main interior pocket (oversized +1mm at top and any open ends)
+      const pocketBaseZ = isGridfinity
+        ? Math.max(dims.floorZ, GRIDFINITY_FOOT_HEIGHT)
+        : dims.floorZ;
+      const pocketR =
+        dims.hasFrontCap && dims.hasBackCap
+          ? Math.max(
+              0.1,
+              Math.min(dims.innerCornerRadius, laneW / 2 - 0.1, cutYLen / 2 - 0.1),
+            )
+          : 0.1;
 
-    const rawPocket = drawRoundedRectangle(
-      dims.innerWidth,
-      cutYLen,
-      pocketR,
-    )
-      .sketchOnPlane('XY', pocketBaseZ)
-      .extrude(dims.outerHeight - pocketBaseZ + 1.0) as Shape3D;
-    const mainPocket = replaceShape(
-      rawPocket,
-      rawPocket.translate(0, cutYMid, 0) as Shape3D,
-    );
-    body = replaceShape(body, body.cut(mainPocket));
-    mainPocket.delete();
+      const rawPocket = drawRoundedRectangle(laneW, cutYLen, pocketR)
+        .sketchOnPlane('XY', pocketBaseZ)
+        .extrude(dims.outerHeight - pocketBaseZ + 1.0) as Shape3D;
+      const mainPocket = replaceShape(
+        rawPocket,
+        rawPocket.translate(cx, cutYMid, 0) as Shape3D,
+      );
+      body = replaceShape(body, body.cut(mainPocket));
+      mainPocket.delete();
 
-    // Cut vertical divider slots into left & right interior walls (starting at slotBottomZ)
-    if (dims.slotPositionsY.length > 0) {
-      const slotH = dims.outerHeight - dims.slotBottomZ + 1.0;
-      const slotCutW = dims.effectiveSlotDepth + 0.5;
-      const slotCenterX = dims.innerWidth / 2 + (dims.effectiveSlotDepth - 0.5) / 2;
-      for (const sy of dims.slotPositionsY) {
-        const rawLeft = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
-          .sketchOnPlane('XY', dims.slotBottomZ)
-          .extrude(slotH) as Shape3D;
-        const leftSlot = replaceShape(
-          rawLeft,
-          rawLeft.translate(-slotCenterX, sy, 0) as Shape3D,
-        );
-        body = replaceShape(body, body.cut(leftSlot));
-        leftSlot.delete();
+      // Cut vertical divider slots into left & right interior walls (starting at slotBottomZ)
+      if (dims.slotPositionsY.length > 0) {
+        const slotH = dims.outerHeight - dims.slotBottomZ + 1.0;
+        const slotCutW = laneSlotDepth + 0.5;
+        const slotCenterOffset = laneW / 2 + (laneSlotDepth - 0.5) / 2;
+        for (const sy of dims.slotPositionsY) {
+          const rawLeft = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
+            .sketchOnPlane('XY', dims.slotBottomZ)
+            .extrude(slotH) as Shape3D;
+          const leftSlot = replaceShape(
+            rawLeft,
+            rawLeft.translate(cx - slotCenterOffset, sy, 0) as Shape3D,
+          );
+          body = replaceShape(body, body.cut(leftSlot));
+          leftSlot.delete();
 
-        const rawRight = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
-          .sketchOnPlane('XY', dims.slotBottomZ)
-          .extrude(slotH) as Shape3D;
-        const rightSlot = replaceShape(
-          rawRight,
-          rawRight.translate(slotCenterX, sy, 0) as Shape3D,
-        );
-        body = replaceShape(body, body.cut(rightSlot));
-        rightSlot.delete();
+          const rawRight = drawRoundedRectangle(slotCutW, dims.slotWidth, 0.1)
+            .sketchOnPlane('XY', dims.slotBottomZ)
+            .extrude(slotH) as Shape3D;
+          const rightSlot = replaceShape(
+            rawRight,
+            rawRight.translate(cx + slotCenterOffset, sy, 0) as Shape3D,
+          );
+          body = replaceShape(body, body.cut(rightSlot));
+          rightSlot.delete();
+        }
       }
     }
   }
@@ -359,11 +364,169 @@ export function buildTrayBrep(
     }
   }
 
-  // Cut optional female dovetail interlock sockets (-X / -Y), open at top for vertical slide-in
+  // Optional Gridfinity 4.4mm stepped stacking lip (omitted on open ends)
+  if (dims.stackingLipEnabled) {
+    const endCaps = config.endCaps ?? 'both';
+    const zBase = dims.outerHeight - 0.05;
+    const z0 = dims.outerHeight;
+    const z1 = dims.outerHeight + STACKING_LIP_TIER1_H;
+    const z2 = z1 + STACKING_LIP_TIER2_H;
+    const z3 = dims.totalHeight;
+
+    if (endCaps === 'both') {
+      const rim = drawRoundedRectangle(
+        dims.outerWidth,
+        dims.outerLength,
+        upperCornerR,
+      )
+        .sketchOnPlane('XY', zBase)
+        .extrude(STACKING_LIP_HEIGHT + 0.05) as Shape3D;
+      body = replaceShape(body, body.fuse(rim));
+      rim.delete();
+
+      const makeLipCavSketch = (inset: number, z: number) =>
+        drawRoundedRectangle(
+          Math.max(2, dims.outerWidth - 2 * inset),
+          Math.max(2, dims.outerLength - 2 * inset),
+          Math.max(0.3, upperCornerR - inset),
+        ).sketchOnPlane('XY', z) as Sketch;
+
+      const sBot = makeLipCavSketch(
+        STACKING_LIP_INSET_BOT,
+        dims.outerHeight - 0.15,
+      );
+      const s0 = makeLipCavSketch(STACKING_LIP_INSET_BOT, z0);
+      const s1 = makeLipCavSketch(STACKING_LIP_INSET_MID, z1);
+      const s2 = makeLipCavSketch(STACKING_LIP_INSET_MID, z2);
+      const s3 = makeLipCavSketch(STACKING_LIP_INSET_TOP, z3);
+      const sTop = makeLipCavSketch(
+        STACKING_LIP_INSET_TOP,
+        dims.totalHeight + 0.3,
+      );
+
+      const lipCavity = sBot.loftWith([s0, s1, s2, s3, sTop], { ruled: true });
+      body = replaceShape(body, body.cut(lipCavity));
+      lipCavity.delete();
+    } else {
+      const hw = dims.outerWidth / 2;
+      const hl = dims.outerLength / 2;
+      const iBot = STACKING_LIP_INSET_BOT;
+      const iMid = STACKING_LIP_INSET_MID;
+      const iTop = STACKING_LIP_INSET_TOP;
+
+      const leftRail = draw([-hw, zBase])
+        .lineTo([-hw + iBot, zBase])
+        .lineTo([-hw + iBot, z0])
+        .lineTo([-hw + iMid, z1])
+        .lineTo([-hw + iMid, z2])
+        .lineTo([-hw + iTop, z3])
+        .lineTo([-hw, z3])
+        .close()
+        .sketchOnPlane('XZ', -hl)
+        .extrude(dims.outerLength) as Shape3D;
+      body = replaceShape(body, body.fuse(leftRail));
+      leftRail.delete();
+
+      const rightRail = draw([hw - iBot, zBase])
+        .lineTo([hw, zBase])
+        .lineTo([hw, z3])
+        .lineTo([hw - iTop, z3])
+        .lineTo([hw - iMid, z2])
+        .lineTo([hw - iMid, z1])
+        .lineTo([hw - iBot, z0])
+        .close()
+        .sketchOnPlane('XZ', -hl)
+        .extrude(dims.outerLength) as Shape3D;
+      body = replaceShape(body, body.fuse(rightRail));
+      rightRail.delete();
+
+      if (dims.hasFrontLip) {
+        const frontRail = draw([-hl, zBase])
+          .lineTo([-hl + iBot, zBase])
+          .lineTo([-hl + iBot, z0])
+          .lineTo([-hl + iMid, z1])
+          .lineTo([-hl + iMid, z2])
+          .lineTo([-hl + iTop, z3])
+          .lineTo([-hl, z3])
+          .close()
+          .sketchOnPlane('YZ', -hw)
+          .extrude(dims.outerWidth) as Shape3D;
+        body = replaceShape(body, body.fuse(frontRail));
+        frontRail.delete();
+      }
+
+      if (dims.hasBackLip) {
+        const backRail = draw([hl - iBot, zBase])
+          .lineTo([hl, zBase])
+          .lineTo([hl, z3])
+          .lineTo([hl - iTop, z3])
+          .lineTo([hl - iMid, z2])
+          .lineTo([hl - iMid, z1])
+          .lineTo([hl - iBot, z0])
+          .close()
+          .sketchOnPlane('YZ', -hw)
+          .extrude(dims.outerWidth) as Shape3D;
+        body = replaceShape(body, body.fuse(backRail));
+        backRail.delete();
+      }
+    }
+  }
+
+  // Optional curved thumb finger scoop on closed end walls (cut after stacking lip)
+  if (dims.fingerScoopEnabled) {
+    const hasYInterlock =
+      config.enableInterlocks &&
+      (config.interlockSides === 'y' || config.interlockSides === 'both');
+    const effectiveWallY =
+      Math.max(1.2, config.wallThickness) +
+      (hasYInterlock ? DOVETAIL_WALL_ALLOWANCE : 0);
+    const scoopCutLen = dims.stackingLipEnabled
+      ? Math.max(effectiveWallY + 1.5, 2 * (3.2 - effectiveWallY / 2))
+      : effectiveWallY + 1.5;
+    const frontCapMidY = (-dims.outerLength / 2 + dims.cavityYStart) / 2;
+    const backCapMidY = (dims.cavityYEnd + dims.outerLength / 2) / 2;
+
+    for (const lane of dims.lanes) {
+      if (lane.scoopRadius <= 0) continue;
+      const r = lane.scoopRadius;
+      if (dims.hasFrontCap) {
+        const rawScoop = makeUTroughCutter(
+          2 * r,
+          dims.outerHeight - r,
+          dims.totalHeight + 1.0,
+          r,
+          scoopCutLen,
+        );
+        const scoopCut = replaceShape(
+          rawScoop,
+          rawScoop.translate(lane.centerX, frontCapMidY, 0) as Shape3D,
+        );
+        body = replaceShape(body, body.cut(scoopCut));
+        scoopCut.delete();
+      }
+      if (dims.hasBackCap) {
+        const rawScoop = makeUTroughCutter(
+          2 * r,
+          dims.outerHeight - r,
+          dims.totalHeight + 1.0,
+          r,
+          scoopCutLen,
+        );
+        const scoopCut = replaceShape(
+          rawScoop,
+          rawScoop.translate(lane.centerX, backCapMidY, 0) as Shape3D,
+        );
+        body = replaceShape(body, body.cut(scoopCut));
+        scoopCut.delete();
+      }
+    }
+  }
+
+  // Cut optional female dovetail interlock sockets (-X / -Y), open at top through stacking lip
   if (dims.dovetailEnabled) {
     const tol = config.interlockTolerance;
     const socketZ = dims.dovetailTabZ - tol;
-    const socketH = Math.max(4, dims.outerHeight - socketZ + 1.0);
+    const socketH = Math.max(4, dims.totalHeight - socketZ + 1.0);
 
     if (dims.hasXInterlock) {
       for (const sy of dims.dovetailPositionsY) {
@@ -406,33 +569,58 @@ export function buildTrayBrep(
   return body;
 }
 
+interface DividerWithLabel {
+  divider: Shape3D;
+  label?: Shape3D;
+}
+
+function transformTextToLabelFace(
+  raw: Shape3D,
+  angleDeg: number,
+  midY: number,
+  midZ: number,
+): Shape3D {
+  const flipped = replaceShape(raw, raw.rotate(180, [0, 0, 0], [0, 0, 1]) as Shape3D);
+  const tilted = replaceShape(
+    flipped,
+    flipped.rotate(-(90 - angleDeg), [0, 0, 0], [1, 0, 0]) as Shape3D,
+  );
+  return replaceShape(tilted, tilted.translate(0, midY, midZ) as Shape3D);
+}
+
 export function buildDividerBrep(
   config: GeneratorConfig,
   dims: ComputedDimensions = computeDimensions(config),
-): Shape3D {
-  const w = dims.dividerWidth;
+  labelText?: string,
+  laneOverride?: LaneSpec,
+): DividerWithLabel {
+  const w = laneOverride?.dividerWidth ?? dims.dividerWidth;
   const h = dims.dividerHeight;
   const t = config.dividerThickness;
-  const rBot = Math.min(dims.dividerBottomRadius, w / 2 - 0.1, h - 1.0);
+  const isStepped = config.dividerStyle === 'stepped-label';
+  const stemH = isStepped ? dims.labelBendZ : h;
+  const divBotR = laneOverride?.dividerBottomRadius ?? dims.dividerBottomRadius;
+  const faceWidth = laneOverride?.labelFaceWidth ?? dims.labelFaceWidth;
+  const rBot = Math.min(divBotR, w / 2 - 0.1, stemH - 0.5);
 
   let div: Shape3D;
   if (rBot > 0.2) {
     const extra = rBot + 1.0;
-    const tallH = h + extra;
+    const tallH = stemH + extra;
     div = drawRoundedRectangle(w, tallH, rBot)
       .translate(0, tallH / 2)
       .sketchOnPlane('XZ', -t / 2)
       .extrude(t) as Shape3D;
 
     const topTrim = drawRoundedRectangle(w + 2.0, t + 2.0, 0.1)
-      .sketchOnPlane('XY', h)
+      .sketchOnPlane('XY', stemH)
       .extrude(extra + 1.0) as Shape3D;
     div = replaceShape(div, div.cut(topTrim));
     topTrim.delete();
   } else {
     div = drawRoundedRectangle(w, t, 0.2)
       .sketchOnPlane('XY', 0)
-      .extrude(h) as Shape3D;
+      .extrude(stemH) as Shape3D;
   }
 
   if (config.dividerStyle === 'cradle-v') {
@@ -446,32 +634,83 @@ export function buildDividerBrep(
       .extrude(t + 2.0) as Shape3D;
     const result = replaceShape(div, div.cut(vCut));
     vCut.delete();
-    return result;
+    return { divider: result };
   }
 
-  if (config.dividerStyle === 'stepped-label') {
-    const tabW = Math.min(config.labelTabWidth, w * 0.6);
-    const tabH = Math.min(6.5, h * 0.4);
-    const rawTab = drawRoundedRectangle(tabW, t, 0.2)
-      .sketchOnPlane('XY', -0.5)
-      .extrude(tabH + 0.5) as Shape3D;
-    const rotTab = replaceShape(
-      rawTab,
-      rawTab.rotate(config.labelAngleDeg, [0, 0, 0], [1, 0, 0]) as Shape3D,
-    );
-    const tab = replaceShape(
-      rotTab,
-      rotTab.translate(-w / 2 + tabW / 2 + dims.labelTabOffsetX, 0, h) as Shape3D,
-    );
-    div = replaceShape(div, div.fuse(tab));
-    tab.delete();
+  let labelShape: Shape3D | undefined;
+  if (isStepped) {
+    const bendZ = dims.labelBendZ;
+    const rise = Math.max(1.5, h - bendZ);
+    const angleDeg = Math.max(10, Math.min(65, config.labelAngleDeg));
+    const angleRad = (angleDeg * Math.PI) / 180;
+    const yRun = rise * Math.tan(angleRad);
+
+    // Full-width angled top plate flush with dividerHeight (top at Z = h)
+    const angledPlate = draw([-t / 2, bendZ - 0.1])
+      .lineTo([-t / 2 - yRun, h])
+      .lineTo([t / 2 - yRun, h])
+      .lineTo([t / 2, bendZ - 0.1])
+      .close()
+      .sketchOnPlane('YZ', -w / 2)
+      .extrude(w) as Shape3D;
+    div = replaceShape(div, div.fuse(angledPlate));
+    angledPlate.delete();
+
+    const trimmed = labelText?.trim() ?? '';
+    if (trimmed.length > 0) {
+      try {
+        const fontSize = computeAutoFitFontSize(
+          trimmed,
+          faceWidth,
+          dims.labelFaceSlantH,
+        );
+        const drawing = drawText(trimmed, {
+          fontSize,
+          fontFamily: 'UTrayBold',
+        });
+        const bb = drawing.boundingBox;
+        const cx = (bb.bounds[0][0] + bb.bounds[1][0]) / 2;
+        const cy = (bb.bounds[0][1] + bb.bounds[1][1]) / 2;
+        const centered = drawing.translate(-cx, -cy);
+
+        const reliefDepth = 0.6;
+        const midY = t / 2 - yRun / 2;
+        const midZ = (bendZ + h) / 2;
+
+        if (config.labelReliefMode === 'embossed') {
+          const raw = centered
+            .sketchOnPlane('XY', -0.2)
+            .extrude(reliefDepth + 0.2) as Shape3D;
+          const solid = transformTextToLabelFace(raw, angleDeg, midY, midZ);
+          div = replaceShape(div, div.fuse(solid));
+          solid.delete();
+        } else {
+          const rawCut = centered
+            .sketchOnPlane('XY', -reliefDepth)
+            .extrude(reliefDepth + 0.2) as Shape3D;
+          const cutter = transformTextToLabelFace(rawCut, angleDeg, midY, midZ);
+          div = replaceShape(div, div.cut(cutter));
+          cutter.delete();
+
+          if (config.labelReliefMode === 'flush-inlay') {
+            const rawInlay = centered
+              .sketchOnPlane('XY', -reliefDepth)
+              .extrude(reliefDepth) as Shape3D;
+            labelShape = transformTextToLabelFace(rawInlay, angleDeg, midY, midZ);
+          }
+        }
+      } catch {
+        // Degrade gracefully to a blank angled face if font/glyph fails
+      }
+    }
   }
 
-  return div;
+  return { divider: div, label: labelShape };
 }
 
 export interface NamedBrepShape {
   name: string;
+  role?: 'tray' | 'divider' | 'label';
   shape: Shape3D;
 }
 
@@ -479,57 +718,146 @@ export function buildBrepParts(config: GeneratorConfig): NamedBrepShape[] {
   const dims = computeDimensions(config);
 
   if (config.partMode === 'tray') {
-    return [{ name: `UTray_Tray_${config.widthMode}`, shape: buildTrayBrep(config, dims) }];
+    return [
+      {
+        name: `UTray_Tray_${config.widthMode}`,
+        role: 'tray',
+        shape: buildTrayBrep(config, dims),
+      },
+    ];
   }
 
   if (config.partMode === 'divider') {
-    const raw = buildDividerBrep(config, dims);
-    const rot = replaceShape(
-      raw,
-      raw.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
+    const firstLabel = config.labels[0] ?? '1.0';
+    const { divider, label } = buildDividerBrep(
+      config,
+      dims,
+      firstLabel,
+      dims.lanes[0],
     );
-    const div = replaceShape(
-      rot,
-      rot.translate(0, 0, config.dividerThickness / 2) as Shape3D,
+    const rotDiv = replaceShape(
+      divider,
+      divider.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
     );
-    return [{ name: 'UTray_Divider', shape: div }];
+    const finalDiv = replaceShape(
+      rotDiv,
+      rotDiv.translate(0, 0, config.dividerThickness / 2) as Shape3D,
+    );
+    const parts: NamedBrepShape[] = [
+      { name: 'UTray_Divider', role: 'divider', shape: finalDiv },
+    ];
+    if (label) {
+      const rotLbl = replaceShape(
+        label,
+        label.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
+      );
+      const finalLbl = replaceShape(
+        rotLbl,
+        rotLbl.translate(0, 0, config.dividerThickness / 2) as Shape3D,
+      );
+      parts.push({ name: 'UTray_Divider_Label', role: 'label', shape: finalLbl });
+    }
+    return parts;
   }
 
   if (config.partMode === 'divider-plate') {
-    const cols = Math.max(1, config.plateColumns);
-    const stepX = dims.dividerWidth + config.plateSpacing;
-    const stepY = dims.dividerHeight + 8 + config.plateSpacing;
-    const labels = config.labels.length > 0 ? config.labels : ['1.0'];
+    const plate = computeDividerPlateLayout(config, dims);
+    const parts: NamedBrepShape[] = [];
+    plate.items.forEach((item, idx) => {
+      const { divider, label } = buildDividerBrep(
+        config,
+        dims,
+        item.label,
+        item.lane,
+      );
+      const rotDiv = replaceShape(
+        divider,
+        divider.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
+      );
+      const finalDiv = replaceShape(
+        rotDiv,
+        rotDiv.translate(
+          item.x,
+          item.y - dims.dividerHeight / 2,
+          config.dividerThickness / 2,
+        ) as Shape3D,
+      );
+      const safeName =
+        item.label.replace(/[^a-zA-Z0-9._-]/g, '_') || `div_${idx + 1}`;
+      const lanePrefix = item.laneLabel ? `${item.laneLabel}_` : '';
+      parts.push({
+        name: `Divider_${lanePrefix}${safeName}`,
+        role: 'divider',
+        shape: finalDiv,
+      });
 
-    return labels.map((lbl, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const raw = buildDividerBrep(config, dims);
-      const rot = replaceShape(
-        raw,
-        raw.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
-      );
-      const div = replaceShape(
-        rot,
-        rot.translate(col * stepX, -row * stepY, config.dividerThickness / 2) as Shape3D,
-      );
-      const safeName = lbl.replace(/[^a-zA-Z0-9._-]/g, '_') || `div_${idx + 1}`;
-      return { name: `Divider_${safeName}`, shape: div };
+      if (label) {
+        const rotLbl = replaceShape(
+          label,
+          label.rotate(-90, [0, 0, 0], [1, 0, 0]) as Shape3D,
+        );
+        const finalLbl = replaceShape(
+          rotLbl,
+          rotLbl.translate(
+            item.x,
+            item.y - dims.dividerHeight / 2,
+            config.dividerThickness / 2,
+          ) as Shape3D,
+        );
+        parts.push({
+          name: `Label_${lanePrefix}${safeName}`,
+          role: 'label',
+          shape: finalLbl,
+        });
+      }
     });
+    return parts;
   }
 
-  // Assembly: tray + preview dividers
+  // Assembly: tray + preview dividers across all lanes
   const parts: NamedBrepShape[] = [
-    { name: `UTray_Tray_${config.widthMode}`, shape: buildTrayBrep(config, dims) },
+    {
+      name: `UTray_Tray_${config.widthMode}`,
+      role: 'tray',
+      shape: buildTrayBrep(config, dims),
+    },
   ];
   const count = Math.min(config.previewDividerCount, dims.slotPositionsY.length);
-  for (let i = 0; i < count; i++) {
-    const raw = buildDividerBrep(config, dims);
-    const div = replaceShape(
-      raw,
-      raw.translate(0, dims.slotPositionsY[i], dims.slotBottomZ) as Shape3D,
-    );
-    parts.push({ name: `Divider_${i + 1}`, shape: div });
+  for (const lane of dims.lanes) {
+    const lanePrefix = dims.lanes.length > 1 ? `L${lane.index + 1}_` : '';
+    for (let i = 0; i < count; i++) {
+      const lbl = config.labels[i] ?? `${i + 1}`;
+      const { divider, label } = buildDividerBrep(config, dims, lbl, lane);
+      const finalDiv = replaceShape(
+        divider,
+        divider.translate(
+          lane.centerX,
+          dims.slotPositionsY[i],
+          dims.slotBottomZ,
+        ) as Shape3D,
+      );
+      parts.push({
+        name: `Divider_${lanePrefix}${i + 1}`,
+        role: 'divider',
+        shape: finalDiv,
+      });
+
+      if (label) {
+        const finalLbl = replaceShape(
+          label,
+          label.translate(
+            lane.centerX,
+            dims.slotPositionsY[i],
+            dims.slotBottomZ,
+          ) as Shape3D,
+        );
+        parts.push({
+          name: `Label_${lanePrefix}${i + 1}`,
+          role: 'label',
+          shape: finalLbl,
+        });
+      }
+    }
   }
   return parts;
 }

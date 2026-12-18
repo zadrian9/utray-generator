@@ -12,7 +12,74 @@ export type MagnetHoleShape = 'circle' | 'star';
 
 export type DividerStyle = 'flat' | 'stepped-label' | 'cradle-v';
 
+export type LabelReliefMode = 'embossed' | 'debossed' | 'flush-inlay';
+
 export type EndCapMode = 'both' | 'front' | 'back' | 'none';
+
+export type LaneMode = 'uniform' | 'custom';
+
+export type PrinterBedPreset =
+  | 'none'
+  | 'bambu-a1-mini'
+  | 'bambu-x1-p1'
+  | 'prusa-mk4'
+  | 'ender-3'
+  | 'custom';
+
+export interface PrinterBedPresetSpec {
+  id: PrinterBedPreset;
+  name: string;
+  widthMm: number;
+  depthMm: number;
+}
+
+export const PRINTER_BED_PRESETS: Record<PrinterBedPreset, PrinterBedPresetSpec> = {
+  none: { id: 'none', name: 'Off (No Bed Check)', widthMm: 0, depthMm: 0 },
+  'bambu-a1-mini': {
+    id: 'bambu-a1-mini',
+    name: 'Bambu A1 Mini (180×180)',
+    widthMm: 180,
+    depthMm: 180,
+  },
+  'bambu-x1-p1': {
+    id: 'bambu-x1-p1',
+    name: 'Bambu X1/P1/A1 (256×256)',
+    widthMm: 256,
+    depthMm: 256,
+  },
+  'prusa-mk4': {
+    id: 'prusa-mk4',
+    name: 'Prusa MK4/MK3 (250×210)',
+    widthMm: 250,
+    depthMm: 210,
+  },
+  'ender-3': {
+    id: 'ender-3',
+    name: 'Ender-3 / 220×220',
+    widthMm: 220,
+    depthMm: 220,
+  },
+  custom: {
+    id: 'custom',
+    name: 'Custom Build Plate',
+    widthMm: 220,
+    depthMm: 220,
+  },
+};
+
+export interface MaterialDensityPreset {
+  id: 'pla' | 'petg' | 'abs' | 'asa' | 'tpu';
+  name: string;
+  densityGCm3: number;
+}
+
+export const MATERIAL_PRESETS: MaterialDensityPreset[] = [
+  { id: 'pla', name: 'PLA', densityGCm3: 1.24 },
+  { id: 'petg', name: 'PETG', densityGCm3: 1.27 },
+  { id: 'abs', name: 'ABS', densityGCm3: 1.04 },
+  { id: 'asa', name: 'ASA', densityGCm3: 1.07 },
+  { id: 'tpu', name: 'TPU', densityGCm3: 1.21 },
+];
 
 export type LabelPreset =
   | 'metric-drills'
@@ -57,6 +124,7 @@ export interface GeneratorConfig {
   slotClearance: number;
   slotDepth: number;
   dividerStyle: DividerStyle;
+  labelReliefMode: LabelReliefMode;
   labelTabWidth: number;
   labelAngleDeg: number;
   dividerHeightOffset: number;
@@ -67,6 +135,26 @@ export interface GeneratorConfig {
   labels: string[];
   plateColumns: number;
   plateSpacing: number;
+
+  // Phase 2A: Multi-lane parallel U-channels
+  laneCount: number;
+  laneMode: LaneMode;
+  customLaneWidthsMm: number[];
+  laneDividerThickness: number;
+
+  // Phase 2B: Gridfinity stacking lip & finger scoop
+  enableStackingLip: boolean;
+  enableFingerScoop: boolean;
+  scoopRadius: number;
+
+  // Phase 2C: Printer build plate fit check
+  printerBedPreset: PrinterBedPreset;
+  bedWidthMm: number;
+  bedDepthMm: number;
+
+  // Phase 2E: Filament & mass estimate
+  infillPercent: number;
+  materialDensity: number;
 }
 
 export const LABEL_PRESETS: Record<Exclude<LabelPreset, 'custom'>, string[]> = {
@@ -121,6 +209,7 @@ export const DEFAULT_CONFIG: GeneratorConfig = {
   slotClearance: 0.25,
   slotDepth: 1.2,
   dividerStyle: 'stepped-label',
+  labelReliefMode: 'embossed',
   labelTabWidth: 10.0,
   labelAngleDeg: 35,
   dividerHeightOffset: 0,
@@ -130,6 +219,22 @@ export const DEFAULT_CONFIG: GeneratorConfig = {
   labels: LABEL_PRESETS['metric-drills'].slice(0, 8),
   plateColumns: 4,
   plateSpacing: 4.0,
+
+  laneCount: 1,
+  laneMode: 'uniform',
+  customLaneWidthsMm: [],
+  laneDividerThickness: 2.0,
+
+  enableStackingLip: false,
+  enableFingerScoop: false,
+  scoopRadius: 12.0,
+
+  printerBedPreset: 'none',
+  bedWidthMm: 256,
+  bedDepthMm: 256,
+
+  infillPercent: 15,
+  materialDensity: 1.24,
 };
 
 export const MODULAR_LOCK_KEYS = [
@@ -146,12 +251,15 @@ export const MODULAR_LOCK_KEYS = [
   'slotClearance',
   'slotDepth',
   'dividerStyle',
+  'labelReliefMode',
   'labelTabWidth',
   'labelAngleDeg',
   'dividerHeightOffset',
   'enableInterlocks',
   'interlockSides',
   'interlockTolerance',
+  'laneDividerThickness',
+  'enableStackingLip',
 ] as const;
 
 export type ModularLockKey = (typeof MODULAR_LOCK_KEYS)[number];
@@ -164,6 +272,7 @@ export const MODULAR_MATING_SUMMARY = [
   'Slot pitch, divider thickness, slot clearance/depth, & divider style (keeps dividers interchangeable)',
   'Interlock geometry & tolerance (ensures dovetails mate across trays)',
   'Magnet hole profile (Circular vs. Star Press-Fit), diameter, & depth',
+  'Lane partition thickness & Gridfinity stacking lip profile (keeps multi-lane blocks and stackable rims compatible)',
 ];
 
 export interface SavedProfile {
@@ -253,6 +362,49 @@ export const APP_PRESETS: AppPreset[] = [
       enableInterlocks: true,
       interlockSides: 'both',
       enableMagnets: false,
+    },
+  },
+  {
+    id: 'multi-lane-2u',
+    name: '2-Lane Parallel Block (2U × 4U)',
+    description: 'Two parallel U-channels in a 2U Gridfinity block with 2mm center partition',
+    patch: {
+      widthMode: '2U',
+      lengthMode: 'units',
+      lengthUnits: 4,
+      wallHeight: 22,
+      floorThickness: 2.0,
+      baseMode: 'gridfinity-standard',
+      laneCount: 2,
+      laneMode: 'uniform',
+      laneDividerThickness: 2.0,
+      endCaps: 'both',
+      enableStackingLip: false,
+      enableFingerScoop: false,
+      slotPitch: 14,
+      dividerStyle: 'stepped-label',
+      enableInterlocks: false,
+    },
+  },
+  {
+    id: 'stacking-scooped-1u',
+    name: 'Stackable Scooped Bin (1U × 4U)',
+    description: 'Closed-end Gridfinity bin with +4.4mm stacking lip and thumb finger scoops',
+    patch: {
+      widthMode: '1U',
+      lengthMode: 'units',
+      lengthUnits: 4,
+      wallHeight: 24,
+      floorThickness: 2.0,
+      baseMode: 'gridfinity-standard',
+      laneCount: 1,
+      endCaps: 'both',
+      enableStackingLip: true,
+      enableFingerScoop: true,
+      scoopRadius: 12.0,
+      slotPitch: 14,
+      dividerStyle: 'stepped-label',
+      enableInterlocks: false,
     },
   },
 ];
